@@ -1,0 +1,216 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test
+    # Pinned (not ubuntu-latest): the Linux binary's glibc floor follows the
+    # runner. ONNX Runtime's prebuilt libs already need glibc >= 2.38, so
+    # 24.04 is the oldest runner that can link the engine.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y cmake clang libclang-dev build-essential
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --all-targets
+
+  render-smoke:
+    # Real renders through ffmpeg on every OS: A/V sync across jump cuts,
+    # the planned camera with burned captions, split screen, square
+    # canvas (examples/render_smoke.rs).
+    name: Render smoke (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y cmake clang libclang-dev build-essential ffmpeg
+
+      - name: Install macOS deps
+        if: runner.os == 'macOS'
+        # Plain `ffmpeg` dropped libass in Homebrew's 9.0 split; the
+        # keg-only ffmpeg-full keeps it.
+        run: |
+          brew install cmake llvm ffmpeg-full
+          echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
+
+      - name: Install Windows deps
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+
+      - name: ffmpeg has libass
+        shell: bash
+        run: |
+          ffmpeg -hide_banner -version | head -1
+          ffmpeg -hide_banner -filters | grep -E '^ [A-Z.]+ +(ass|subtitles) '
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: render-smoke
+
+      - name: Render smoke
+        run: cargo run --release --example render_smoke
+
+      # The real first-run downloads on this system: the portable ffmpeg is
+      # fetched into an empty folder, unpacked and started (it must have
+      # libass), and a download is resumed from a partial file.
+      - name: Provision smoke
+        run: cargo run --release --example provision_smoke
+
+  build:
+    name: Build (${{ matrix.os }})
+    needs: test
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            exe: digiclip.exe
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            exe: digiclip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            exe: digiclip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y cmake clang libclang-dev build-essential
+
+      - name: Install macOS build deps
+        if: runner.os == 'macOS'
+        run: brew install cmake llvm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Smoke check
+        shell: bash
+        run: |
+          ./target/${{ matrix.target }}/release/${{ matrix.exe }} --help
+          ./target/${{ matrix.target }}/release/${{ matrix.exe }} --version
+
+      - name: Serve watchdog (unix)
+        if: runner.os != 'Windows'
+        run: .github/scripts/watchdog-test.sh ./target/${{ matrix.target }}/release/${{ matrix.exe }}
+
+      - name: Serve watchdog (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .github/scripts/watchdog-test.ps1 -Engine ./target/${{ matrix.target }}/release/${{ matrix.exe }}
+
+      - name: Rename binary per target
+        # Release assets share one flat namespace: linux `digiclip` and
+        # macOS `digiclip` would collide and one would silently win.
+        # Unique names per target (v2.0.0 lost the macOS binary this way).
+        shell: bash
+        run: |
+          mkdir -p dist
+          case "${{ matrix.target }}" in
+            x86_64-pc-windows-msvc) cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" dist/digiclip-win-x64.exe ;;
+            x86_64-unknown-linux-gnu) cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" dist/digiclip-linux-x64 ;;
+            aarch64-apple-darwin) cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" dist/digiclip-macos-arm64 ;;
+          esac
+          ls -la dist/
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digiclip-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Release
+    needs: [build, render-smoke]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: digiclip-x86_64-pc-windows-msvc
+          path: artifacts/windows
+
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: digiclip-x86_64-unknown-linux-gnu
+          path: artifacts/linux
+
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: digiclip-aarch64-apple-darwin
+          path: artifacts/macos
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/windows/**/*
+            artifacts/linux/**/*
+            artifacts/macos/**/*
+          generate_release_notes: true
+          fail_on_unmatched_files: false
