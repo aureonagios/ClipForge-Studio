@@ -10,7 +10,59 @@ const node_path_1 = __importDefault(require("node:path"));
 const here = __dirname;
 /** Where the ClipForge API lives. Override with CLIPFORGE_API_URL. */
 const API_URL = (process.env.CLIPFORGE_API_URL ?? 'http://127.0.0.1:4318').replace(/\/$/, '');
+/** Video extensions ClipForge can cut. */
+const VIDEO_EXTENSIONS = ['mp4', 'mov', 'mkv', 'webm', 'm4v'];
+/** Deep-link scheme registered by the Windows installer. */
+const DEEP_LINK_SCHEME = 'clipforge';
 let win = null;
+/** Videos handed to us by Windows (file association) or by a deep link. */
+const pendingUploads = [];
+/**
+ * Windows gives the installer a file association, so "Open with → ClipForge
+ * Studio" launches the app with the video path in argv. Linux and macOS pass
+ * the same information differently, so the lookup is platform aware.
+ */
+function videoPathFromArgv(argv) {
+    const args = argv.slice(electron_1.app.isPackaged ? 1 : 2);
+    for (const arg of args) {
+        if (arg.startsWith('-'))
+            continue;
+        const ext = node_path_1.default.extname(arg).toLowerCase().replace(/^\./, '');
+        if (!VIDEO_EXTENSIONS.includes(ext))
+            continue;
+        if ((0, node_fs_1.existsSync)(arg))
+            return arg;
+    }
+    return null;
+}
+/** `clipforge://import?path=C:\videos\clip.mp4` → the path, if there is one. */
+function pathFromDeepLink(url) {
+    try {
+        const parsed = new URL(url);
+        const raw = parsed.searchParams.get('path');
+        if (!raw)
+            return null;
+        const decoded = decodeURIComponent(raw);
+        return (0, node_fs_1.existsSync)(decoded) ? decoded : null;
+    }
+    catch {
+        return null;
+    }
+}
+/** Push a video into the API as a new source. */
+async function uploadVideoFile(file) {
+    try {
+        await fetch(`${API_URL}/api/sources/upload?name=${encodeURIComponent(node_path_1.default.basename(file))}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: (0, node_fs_1.readFileSync)(file),
+        });
+        win?.reload();
+    }
+    catch {
+        /* the API may not be up yet — the window reports it */
+    }
+}
 function createWindow() {
     win = new electron_1.BrowserWindow({
         width: 1440,
@@ -69,6 +121,14 @@ async function registerDevice() {
         /* the API may not be up yet — the window reports it */
     }
 }
+/** Anything Windows handed us before the window existed is uploaded now. */
+async function flushPendingUploads() {
+    while (pendingUploads.length > 0) {
+        const file = pendingUploads.shift();
+        if (file)
+            await uploadVideoFile(file);
+    }
+}
 function buildMenu() {
     const template = [
         {
@@ -81,18 +141,12 @@ function buildMenu() {
                         void electron_1.dialog
                             .showOpenDialog({
                             properties: ['openFile'],
-                            filters: [{ name: 'Video', extensions: ['mp4', 'mov', 'mkv', 'webm', 'm4v'] }],
+                            filters: [{ name: 'Video', extensions: VIDEO_EXTENSIONS }],
                         })
                             .then(async ({ canceled, filePaths }) => {
                             if (canceled || !filePaths[0])
                                 return;
-                            const file = filePaths[0];
-                            await fetch(`${API_URL}/api/sources/upload?name=${encodeURIComponent(file)}`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/octet-stream' },
-                                body: (0, node_fs_1.readFileSync)(file),
-                            }).catch(() => { });
-                            win?.reload();
+                            await uploadVideoFile(filePaths[0]);
                         });
                     },
                 },
@@ -122,17 +176,59 @@ function buildMenu() {
     ];
     electron_1.Menu.setApplicationMenu(electron_1.Menu.buildFromTemplate(template));
 }
-void electron_1.app.whenReady().then(() => {
-    createWindow();
-    buildMenu();
-    void registerDevice();
-    electron_1.app.on('activate', () => {
-        if (electron_1.BrowserWindow.getAllWindows().length === 0)
-            createWindow();
+/**
+ * One window per user. On Windows the second launch (for example from the
+ * file association) hands its arguments to the running instance instead of
+ * opening a second window.
+ */
+const gotTheLock = electron_1.app.requestSingleInstanceLock();
+if (!gotTheLock) {
+    electron_1.app.quit();
+}
+else {
+    electron_1.app.on('second-instance', (_event, argv) => {
+        if (win) {
+            if (win.isMinimized())
+                win.restore();
+            win.focus();
+        }
+        const file = videoPathFromArgv(argv);
+        if (file) {
+            void uploadVideoFile(file);
+        }
     });
-});
-electron_1.app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin')
-        electron_1.app.quit();
-});
+    // `clipforge://import?path=…` — the link a browser or a message hands us.
+    electron_1.app.on('open-url', (event, url) => {
+        event.preventDefault();
+        const file = pathFromDeepLink(url);
+        if (file)
+            void uploadVideoFile(file);
+    });
+    void electron_1.app.whenReady().then(() => {
+        // Windows file association: the installer can point .mp4/.mov/.mkv at us.
+        if (process.defaultApp && process.argv.length >= 2) {
+            electron_1.app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME, process.execPath, [
+                node_path_1.default.resolve(process.argv[1]),
+            ]);
+        }
+        else {
+            electron_1.app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+        }
+        const fromArgv = videoPathFromArgv(process.argv);
+        if (fromArgv)
+            pendingUploads.push(fromArgv);
+        createWindow();
+        buildMenu();
+        void registerDevice();
+        void flushPendingUploads();
+        electron_1.app.on('activate', () => {
+            if (electron_1.BrowserWindow.getAllWindows().length === 0)
+                createWindow();
+        });
+    });
+    electron_1.app.on('window-all-closed', () => {
+        if (process.platform !== 'darwin')
+            electron_1.app.quit();
+    });
+}
 electron_1.ipcMain.handle('clipforge:api-url', () => API_URL);

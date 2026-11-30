@@ -5,14 +5,15 @@
   "description": "ClipForge Studio for Windows, macOS and Linux.",
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p electron/tsconfig.json",
+    "build": "tsc -p tsconfig.json",
     "dev": "npm run build && electron .",
     "dist": "npm run build && electron-builder --publish never",
-    "dist:win": "npm run build && electron-builder --win --x64 --publish never"
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
+    "dist:win:dir": "npm run build && electron-builder --win --x64 --dir --publish never"
   },
   "devDependencies": {
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.0"
   }
 }
