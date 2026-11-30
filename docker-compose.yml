@@ -1,0 +1,162 @@
+# ClipForge Studio — full stack
+#
+#   docker compose up -d
+#
+#   API + dashboard   http://localhost:4318
+#   n8n               http://localhost:5678
+#   Postiz            http://localhost:4007
+#
+# The Postiz service needs PostgreSQL, Redis and a Temporal cluster, so the
+# stack is heavier than ClipForge alone. If you only want the clip factory,
+# run `docker compose up -d clipforge` and skip the rest.
+
+services:
+  clipforge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clipforge
+    restart: unless-stopped
+    ports:
+      - '4318:4318'
+    environment:
+      CLIPFORGE_PORT: '4318'
+      CLIPFORGE_PUBLIC_URL: ${CLIPFORGE_PUBLIC_URL:-http://localhost:4318}
+      POSTIZ_URL: http://postiz:3000
+      N8N_URL: http://n8n:5678
+      POSTIZ_AGENT_API_KEY: ${POSTIZ_AGENT_API_KEY:-}
+      POSTIZ_API_KEY: ${POSTIZ_API_KEY:-}
+      N8N_API_KEY: ${N8N_API_KEY:-}
+      N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-}
+    volumes:
+      - clipforge-data:/app/data
+    networks: [clipforge]
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: clipforge-n8n
+    restart: unless-stopped
+    ports:
+      - '5678:5678'
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: '5678'
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://localhost:5678/}
+      GENERIC_TIMEZONE: UTC
+      N8N_DIAGNOSTICS_ENABLED: 'false'
+      N8N_RUNNERS_ENABLED: 'true'
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: clipforge-postgres
+      DB_POSTGRESDB_PORT: '5432'
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: n8n
+      DB_POSTGRESDB_PASSWORD: ${N8N_POSTGRES_PASSWORD:-n8n}
+    depends_on:
+      clipforge-postgres:
+        condition: service_healthy
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - ./integrations/n8n/workflows:/workflows:ro
+    networks: [clipforge]
+
+  postiz:
+    image: ghcr.io/gitroomhq/postiz-app:latest
+    container_name: clipforge-postiz
+    restart: unless-stopped
+    ports:
+      - '4007:5000'
+    environment:
+      MAIN_URL: ${POSTIZ_MAIN_URL:-http://localhost:4007}
+      FRONTEND_URL: ${POSTIZ_MAIN_URL:-http://localhost:4007}
+      NEXT_PUBLIC_BACKEND_URL: ${POSTIZ_MAIN_URL:-http://localhost:4007}/api
+      JWT_SECRET: ${POSTIZ_JWT_SECRET:-change-me-please}
+      AGENT_API_KEY: ${POSTIZ_AGENT_API_KEY:-}
+      DATABASE_URL: postgresql://postiz-user:${POSTIZ_POSTGRES_PASSWORD:-postiz-password}@clipforge-postgres:5432/postiz
+      REDIS_URL: redis://clipforge-redis:6379
+      BACKEND_INTERNAL_URL: http://localhost:3000
+      TEMPORAL_ADDRESS: temporal:7233
+      IS_GENERAL: 'true'
+      STORAGE_PROVIDER: local
+      UPLOAD_DIRECTORY: /uploads
+      NEXT_PUBLIC_UPLOAD_DIRECTORY: /uploads
+      API_LIMIT: 60
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - postiz-uploads:/uploads
+    depends_on:
+      clipforge-postgres:
+        condition: service_healthy
+      clipforge-redis:
+        condition: service_healthy
+    networks: [clipforge, temporal]
+
+  temporal:
+    image: temporalio/auto-setup:1.28.1
+    container_name: clipforge-temporal
+    depends_on:
+      - clipforge-temporal-postgres
+    environment:
+      DB: postgres12
+      DB_PORT: '5432'
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: temporal
+      POSTGRES_SEEDS: clipforge-temporal-postgres
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
+      ENABLE_ES: 'false'
+      TEMPORAL_NAMESPACE: default
+    volumes:
+      - ./integrations/postiz/dynamicconfig:/etc/temporal/config/dynamicconfig
+    networks: [temporal]
+
+  clipforge-temporal-postgres:
+    image: postgres:16
+    container_name: clipforge-temporal-postgres
+    environment:
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_USER: temporal
+    volumes:
+      - temporal-postgres-data:/var/lib/postgresql/data
+    networks: [temporal]
+
+  clipforge-postgres:
+    image: postgres:17-alpine
+    container_name: clipforge-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-clipforge}
+    volumes:
+      - clipforge-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: pg_isready -U postgres
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [clipforge]
+
+  clipforge-redis:
+    image: redis:7.2
+    container_name: clipforge-redis
+    restart: unless-stopped
+    healthcheck:
+      test: redis-cli ping
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    volumes:
+      - clipforge-redis-data:/data
+    networks: [clipforge]
+
+volumes:
+  clipforge-data:
+  clipforge-postgres-data:
+  clipforge-redis-data:
+  n8n-data:
+  postiz-uploads:
+  temporal-postgres-data:
+
+networks:
+  clipforge:
+  temporal:
+    name: clipforge-temporal-network
