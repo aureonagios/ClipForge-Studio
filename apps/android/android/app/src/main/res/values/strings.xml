@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ClipForge Studio</string>
+    <string name="title_activity_main">ClipForge Studio</string>
+    <string name="package_name">app.clipforge.studio</string>
+    <string name="custom_url_scheme">app.clipforge.studio</string>
+</resources>
