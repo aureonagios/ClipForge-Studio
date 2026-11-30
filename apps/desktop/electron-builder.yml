@@ -1,5 +1,8 @@
 # Windows / macOS / Linux desktop packaging for ClipForge Studio.
 #   npm run -w @clipforge/desktop run dist
+#
+# The Windows targets are the ones this branch is maintained for:
+#   npm run -w @clipforge/desktop run dist:win
 appId: app.clipforge.studio
 productName: ClipForge Studio
 copyright: Copyright © 2026 ClipForge Studio contributors
@@ -14,6 +17,7 @@ files:
 
 asar: true
 
+# --- Windows ---------------------------------------------------------------
 win:
   target:
     - target: nsis
@@ -21,13 +25,51 @@ win:
     - target: portable
       arch: [x64]
   artifactName: ClipForge-Studio-${version}-${arch}.${ext}
+  # Per-user install by default: no administrator rights needed, and the
+  # uninstaller lives in %LOCALAPPDATA%\Programs.
+  requestedExecutionLevel: asInvoker
+  # "Open with ClipForge Studio" for the formats the pipeline accepts.
+  fileAssociations:
+    - ext: mp4
+      name: MP4 video
+      description: ClipForge Studio project
+      icon: build/icon.ico
+      role: Viewer
+    - ext: mov
+      name: QuickTime movie
+      description: ClipForge Studio project
+      icon: build/icon.ico
+      role: Viewer
+    - ext: mkv
+      name: Matroska video
+      description: ClipForge Studio project
+      icon: build/icon.ico
+      role: Viewer
+    - ext: webm
+      name: WebM video
+      description: ClipForge Studio project
+      icon: build/icon.ico
+      role: Viewer
+  # Deep links: clipforge://import?path=C:\videos\clip.mp4
+  protocols:
+    - name: ClipForge Studio
+      schemes:
+        - clipforge
 
 nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
+  createStartMenuShortcut: true
   shortcutName: ClipForge Studio
+  # Set by the build script when a signing certificate is present; without it
+  # the installer is unsigned and SmartScreen warns about it.
+  signingHashAlgorithms: [sha256]
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  deleteAppDataOnUninstall: false
 
 mac:
   target:

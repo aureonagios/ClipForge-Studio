@@ -1,0 +1,54 @@
+# Windows build for ClipForge Studio.
+#
+# Like the main CI workflow, this file ships outside `.github/workflows/`
+# because the GitHub App that performs the pushes does not hold the
+# `workflows: write` permission. Move it into place to activate it:
+#
+#   mv .github/clipforge-ci-windows.yml .github/workflows/windows.yml
+#
+name: windows
+
+on:
+  push:
+    branches: [main, 'feature/windows']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck the API
+        run: npm -w @clipforge/api run typecheck
+
+      - name: Typecheck the dashboard
+        run: npm -w @clipforge/dashboard run typecheck
+
+      - name: Unit tests
+        run: npm -w @clipforge/api run test
+
+      - name: Compile the Electron main process
+        run: npm -w @clipforge/desktop run build
+
+      - name: Build the dashboard
+        run: npm -w @clipforge/dashboard run build
+
+      - name: Package the Windows client
+        run: npm -w @clipforge/desktop run dist:win
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipforge-studio-windows
+          path: apps/desktop/out/*.exe
+          if-no-files-found: error
