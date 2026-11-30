@@ -5,7 +5,7 @@
   "description": "ClipForge Studio for Windows, macOS and Linux.",
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p electron/tsconfig.json",
+    "build": "tsc -p tsconfig.json",
     "dev": "npm run build && electron .",
     "dist": "npm run build && electron-builder --publish never",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never"
