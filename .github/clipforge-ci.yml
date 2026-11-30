@@ -1,1 +1,46 @@
-# probe
+# NOTE: the GitHub App that performed the initial push does not hold the
+# `workflows: write` permission, so this file could not be committed into
+# `.github/workflows/`. To enable CI, move it into place:
+#
+#   mv .github/clipforge-ci.yml .github/workflows/ci.yml
+#
+# (or grant the App the `workflows` permission and re-run the push).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Typecheck API
+        run: npm -w @clipforge/api run typecheck
+
+      - name: Typecheck dashboard
+        run: npm -w @clipforge/dashboard run typecheck
+
+      - name: Unit tests
+        run: npm -w @clipforge/api run test
+
+      - name: Build dashboard
+        run: npm -w @clipforge/dashboard run build
+
+      - name: Smoke test the pipeline
+        run: node scripts/smoke-test.mjs
