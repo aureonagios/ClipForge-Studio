@@ -1,14 +1,37 @@
 apply plugin: 'com.android.application'
 
+// Release signing is read from `keystore.properties` (see
+// `apps/android/keystore.properties.example`) or from the
+// CLIPFORGE_ANDROID_* environment variables — so no key ever lands in git.
+//
+//   export CLIPFORGE_ANDROID_KEYSTORE=/abs/path/clipforge-release.jks
+//   export CLIPFORGE_ANDROID_KEYSTORE_PASSWORD=…
+//   export CLIPFORGE_ANDROID_KEY_ALIAS=clipforge
+//   export CLIPFORGE_ANDROID_KEY_PASSWORD=…
+//
+def keystorePropsFile = rootProject.file("keystore.properties")
+def keystoreProps = new Properties()
+def hasKeystoreFile = keystorePropsFile.exists()
+if (hasKeystoreFile) {
+    keystoreProps.load(new FileInputStream(keystorePropsFile))
+}
+
+def keystorePath = System.getenv("CLIPFORGE_ANDROID_KEYSTORE") ?: (hasKeystoreFile ? keystoreProps['storeFile'] : null)
+def keystorePassword = System.getenv("CLIPFORGE_ANDROID_KEYSTORE_PASSWORD") ?: (hasKeystoreFile ? keystoreProps['storePassword'] : null)
+def keyAlias = System.getenv("CLIPFORGE_ANDROID_KEY_ALIAS") ?: (hasKeystoreFile ? keystoreProps['keyAlias'] : null)
+def keyPassword = System.getenv("CLIPFORGE_ANDROID_KEY_PASSWORD") ?: (hasKeystoreFile ? keystoreProps['keyPassword'] : null)
+def hasSigning = keystorePath && keystorePassword && keyAlias && keyPassword
+
 android {
     namespace "app.clipforge.studio"
     compileSdk rootProject.ext.compileSdkVersion
+
     defaultConfig {
         applicationId "app.clipforge.studio"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,11 +39,58 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    buildTypes {
-        release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+
+    signingConfigs {
+        if (hasSigning) {
+            release {
+                storeFile file(keystorePath)
+                storePassword keystorePassword
+                keyAlias keyAlias
+                keyPassword keyPassword
+                enableV1Signing true
+                enableV2Signing true
+            }
         }
+    }
+
+    buildTypes {
+        // NOTE: no `applicationIdSuffix` anywhere on purpose — the instrumented
+        // test asserts the package name of the app under test, so the id stays
+        // `app.clipforge.studio` in every variant. Staging is told apart by its
+        // app label and version suffix instead.
+        debug {
+            versionNameSuffix "-debug"
+            debuggable true
+        }
+        staging {
+            initWith debug
+            versionNameSuffix "-staging"
+            matchingFallbacks = ['debug']
+            resValue "string", "app_name", "ClipForge Studio (staging)"
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/DEPENDENCIES']
+        }
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
     }
 }
 
