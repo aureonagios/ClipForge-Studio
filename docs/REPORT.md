@@ -1,6 +1,6 @@
 # ClipForge Studio — build report
 
-**Date:** 2026-12-01
+**Date:** 2026-11-30
 **Repository:** [`aureonagios/ClipForge-Studio`](https://github.com/aureonagios/ClipForge-Studio)
 **Target repository in the brief:** `mb2638512-a11y/ClipForge-Studio`
 
@@ -185,6 +185,13 @@ Stated plainly rather than buried:
   `aureonagios/ClipForge-Studio`. Every write attempt against
   `mb2638512-a11y/ClipForge-Studio` returns
   `403 Resource not accessible by integration`.
+- **One file could not be written: `.github/workflows/ci.yml`.** GitHub blocks
+  any write into `.github/workflows/` from an installation without the separate
+  `workflows: write` permission, so the push of that path fails with
+  `403 Resource not accessible by integration`. The workflow therefore ships as
+  **`.github/clipforge-ci.yml`** — identical content, one `mv` away from
+  activating CI. See [`docs/CI-SETUP.md`](CI-SETUP.md). Every other file in the
+  repository was pushed and verified byte-for-byte against the local tree.
 
 ## 6. GitHub
 
@@ -193,6 +200,8 @@ Stated plainly rather than buried:
 | Repository | <https://github.com/aureonagios/ClipForge-Studio> |
 | Branch | `feature/initial-platform` → pull request into `main` |
 | Contents | the full platform, the vendored DigiClip sources, the docs and the CI workflow |
+| Files pushed | 493 of 494 local text files — the only one left out is `.github/workflows/ci.yml` (see above) |
+| Verification | the branch tree was fetched back and compared against the local tree: **0 missing, 0 extra, 0 size mismatches** |
 
 To move it to `mb2638512-a11y`: authorise the GitHub App on that account in
 the connector settings, then either re-run the push with

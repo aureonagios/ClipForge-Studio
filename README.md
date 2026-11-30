@@ -154,3 +154,16 @@ values that matter:
 MIT — see [`LICENSE`](LICENSE). The vendored and integrated upstream projects
 keep their own licences; the details are in
 [`vendor/THIRD_PARTY.md`](vendor/THIRD_PARTY.md).
+
+## Continuous integration
+
+The GitHub Actions workflow ships as **`.github/clipforge-ci.yml`** rather than
+`.github/workflows/ci.yml`, because the GitHub App that performed the initial
+push does not hold the `workflows: write` permission. One command turns CI on:
+
+```bash
+mv .github/clipforge-ci.yml .github/workflows/ci.yml
+```
+
+See [`docs/CI-SETUP.md`](docs/CI-SETUP.md).
+
