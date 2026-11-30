@@ -198,10 +198,28 @@ Stated plainly rather than buried:
 | | |
 |---|---|
 | Repository | <https://github.com/aureonagios/ClipForge-Studio> |
-| Branch | `feature/initial-platform` → pull request into `main` |
+| Shared platform | `main` — 493 files (the API, the pipeline, the dashboard, the vendored upstreams, the docs) |
+| Android release | `feature/android` — PR #2, 498 files = `main` + 9 Android-specific |
+| Windows release | `feature/windows` — PR #3, 497 files = `main` + 8 Windows-specific |
 | Contents | the full platform, the vendored DigiClip sources, the docs and the CI workflow |
 | Files pushed | 493 of 494 local text files — the only one left out is `.github/workflows/ci.yml` (see above) |
-| Verification | the branch tree was fetched back and compared against the local tree: **0 missing, 0 extra, 0 size mismatches** |
+| Verification | every branch tree was fetched back and compared against `main` + its own overlay: **0 missing, 0 extra, 0 size mismatches** |
+
+### How the branches are split
+
+`main` holds the shared platform, so both clients stay in step. Each platform
+branch adds only the code that is specific to it, and each was pushed on its
+own:
+
+| Branch | Adds |
+|---|---|
+| `feature/android` | release signing (env vars or `keystore.properties`), a `staging` variant, R8 rules for the Capacitor bridge, `scripts/build-android.sh`, `docs/ANDROID.md`, an APK CI template |
+| `feature/windows` | file associations for mp4/mov/mkv/webm, the `clipforge://` deep-link scheme, a single-instance lock, the NSIS + portable installer config, `scripts/build-windows.ps1`, `docs/WINDOWS.md`, a Windows CI template |
+
+Two real bugs were caught while compiling the branch code and fixed before the
+push: the desktop `build` script pointed at a `tsconfig.json` that does not
+exist (so `electron-builder` could never have run), and the Capacitor config
+used `server.host` instead of `server.hostname`.
 
 To move it to `mb2638512-a11y`: authorise the GitHub App on that account in
 the connector settings, then either re-run the push with
