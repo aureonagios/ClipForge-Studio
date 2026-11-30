@@ -1,0 +1,17 @@
+{
+	"appId": "app.clipforge.studio",
+	"appName": "ClipForge Studio",
+	"webDir": "../dashboard/dist",
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"allowMixedContent": true
+	},
+	"plugins": {
+		"SplashScreen": {
+			"launchAutoHide": true,
+			"backgroundColor": "#111823"
+		}
+	}
+}
