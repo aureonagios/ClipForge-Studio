@@ -1,0 +1,43 @@
+# Windows / macOS / Linux desktop packaging for ClipForge Studio.
+#   npm run -w @clipforge/desktop run dist
+appId: app.clipforge.studio
+productName: ClipForge Studio
+copyright: Copyright © 2026 ClipForge Studio contributors
+
+directories:
+  output: out
+  buildResources: build
+
+files:
+  - dist/**/*
+  - package.json
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  artifactName: ClipForge-Studio-${version}-${arch}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: ClipForge Studio
+
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  category: public.app-category.video
+
+linux:
+  target:
+    - AppImage
+  category: AudioVideo
+
+publish: null

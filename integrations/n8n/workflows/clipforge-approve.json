@@ -1,0 +1,119 @@
+{
+  "name": "ClipForge — approve before publishing",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "clipforge-approve",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000001",
+      "name": "Clip ready",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "clipforge-approve"
+    },
+    {
+      "parameters": {
+        "amount": 1,
+        "unit": "minutes"
+      },
+      "id": "b2000000-0000-4000-8000-000000000002",
+      "name": "Wait for approval",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [460, 300],
+      "notes": "Pause here so a human can review the cut before it goes out."
+    },
+    {
+      "parameters": {
+        "respondWith": "allIncomingItems",
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000003",
+      "name": "Ask for approval",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.2,
+      "position": [460, 560],
+      "notes": "A form with one field: approved (yes/no)."
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "version": 2 },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.approved }}",
+                    "rightValue": "yes",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "rightValue": "yes"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000004",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.POSTIZ_URL || 'http://postiz:3000' }}/api/public/agent",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: `Approved clip — publish now.\\n\\nTitle: {{ $('Clip ready').item.json.clip.title }}\\n\\n{{ $('Clip ready').item.json.clip.caption }}\\n\\nVideo: {{ $('Clip ready').item.json.clip.fileUrl }}`, apiKey: $env.POSTIZ_AGENT_API_KEY }) }}",
+        "options": {}
+      },
+      "id": "b2000000-0000-4000-8000-000000000005",
+      "name": "Publish to Postiz",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 220]
+    },
+    {
+      "parameters": { "options": {} },
+      "id": "b2000000-0000-4000-8000-000000000006",
+      "name": "Rejected",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [940, 420]
+    }
+  ],
+  "connections": {
+    "Clip ready": {
+      "main": [[{ "node": "Wait for approval", "type": "main", "index": 0 }]]
+    },
+    "Wait for approval": {
+      "main": [[{ "node": "Ask for approval", "type": "main", "index": 0 }]]
+    },
+    "Ask for approval": {
+      "main": [[{ "node": "Approved?", "type": "main", "index": 0 }]]
+    },
+    "Approved?": {
+      "main": [
+        [{ "node": "Publish to Postiz", "type": "main", "index": 0 }],
+        [{ "node": "Rejected", "type": "main", "index": 0 }]
+      ]
+    },
+    "Publish to Postiz": {
+      "main": [[]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "active": false,
+  "meta": { "instanceId": "clipforge-approve" },
+  "tags": ["clipforge"]
+}

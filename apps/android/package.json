@@ -1,0 +1,19 @@
+{
+  "name": "@clipforge/android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ClipForge Studio for Android — the same dashboard, in your pocket.",
+  "scripts": {
+    "sync": "cap sync android",
+    "open": "cap open android",
+    "build:debug": "cap sync android && cd android && ./gradlew assembleDebug",
+    "build:release": "cap sync android && cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.1",
+    "@capacitor/core": "^7.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.1"
+  }
+}

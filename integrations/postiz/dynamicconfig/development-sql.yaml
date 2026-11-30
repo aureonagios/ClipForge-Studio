@@ -1,0 +1,19 @@
+# Temporal dynamic config used by the Postiz stack in docker-compose.yml.
+# Mirrors the layout Postiz ships with, minus the Elasticsearch dependency
+# (ENABLE_ES is off in our compose file, which keeps the stack light).
+limit.maxIDLength:
+  - value: 255
+    constraints: {}
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true
+    constraints: {}
+system.enableActivityEagerExecution:
+  - value: false
+    constraints:
+      - false
+frontend.enableUpdateWorkflowMode:
+  - value: true
+    constraints: {}
+frontend.enableWarp:
+  - value: true
+    constraints: {}

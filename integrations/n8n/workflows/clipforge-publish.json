@@ -1,0 +1,140 @@
+{
+  "name": "ClipForge — publish a finished clip",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "clipforge-clip-ready",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "name": "Clip ready",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "clipforge-clip-ready"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "version": 2 },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.clip.kind }}",
+                    "rightValue": "short",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "rightValue": "short"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "name": "Only short clips",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.POSTIZ_URL || 'http://postiz:3000' }}/api/public/agent",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: `Post this clip to {{ $json.clip.target.provider || 'my channels' }}.\\n\\nTitle: {{ $json.clip.title }}\\n\\n{{ $json.clip.caption }}\\n\\nVideo: {{ $json.clip.fileUrl }}`, apiKey: $env.POSTIZ_AGENT_API_KEY }) }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "name": "Send to Postiz",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 220]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": true, "version": 2 },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.clip.kind }}",
+                    "rightValue": "long",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "rightValue": "long"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "name": "Is a long cut",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [700, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: `Long cut ready: ${$json.clip.title}\\n${$json.clip.fileUrl}` }) }}",
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000005",
+      "name": "Notify the team",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 400],
+      "onError": "continueRegularOutput",
+      "notes": "Set SLACK_WEBHOOK_URL to enable this branch."
+    },
+    {
+      "parameters": { "options": {} },
+      "id": "a1000000-0000-4000-8000-000000000006",
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1180, 300]
+    }
+  ],
+  "connections": {
+    "Clip ready": {
+      "main": [[{ "node": "Only short clips", "type": "main", "index": 0 }]]
+    },
+    "Only short clips": {
+      "main": [
+        [{ "node": "Send to Postiz", "type": "main", "index": 0 }],
+        [{ "node": "Is a long cut", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send to Postiz": {
+      "main": [[{ "node": "Done", "type": "main", "index": 0 }]]
+    },
+    "Is a long cut": {
+      "main": [[{ "node": "Notify the team", "type": "main", "index": 0 }]]
+    },
+    "Notify the team": {
+      "main": [[{ "node": "Done", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "active": false,
+  "meta": { "instanceId": "clipforge-publish" },
+  "tags": ["clipforge"]
+}

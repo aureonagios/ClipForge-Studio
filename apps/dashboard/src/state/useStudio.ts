@@ -1,0 +1,73 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '../api/client.ts';
+import type { Clip, IntegrationStatus, Job, PublishEntry, Source, StatusResponse } from '../types.ts';
+
+export interface StudioState {
+  status: StatusResponse | null;
+  sources: Source[];
+  jobs: Job[];
+  clips: Clip[];
+  queue: PublishEntry[];
+  integrations: IntegrationStatus[];
+  error: string | null;
+  loading: boolean;
+  refresh: () => Promise<void>;
+  busy: string | null;
+  setBusy: (v: string | null) => void;
+}
+
+/**
+ * A tiny polling store. The dashboard polls the API on a short interval so a
+ * render that is running on a phone or a mini-PC shows the same state as the
+ * web UI without needing a websocket layer.
+ */
+export function useStudio(pollMs = 2000): StudioState {
+  const [status, setStatus] = useState<StatusResponse | null>(null);
+  const [sources, setSources] = useState<Source[]>([]);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [clips, setClips] = useState<Clip[]>([]);
+  const [queue, setQueue] = useState<PublishEntry[]>([]);
+  const [integrations, setIntegrations] = useState<IntegrationStatus[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const alive = useRef(true);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [st, so, jo, cl, qu, it] = await Promise.all([
+        api.status(),
+        api.sources(),
+        api.jobs(),
+        api.clips(),
+        api.publishQueue(),
+        api.integrations(),
+      ]);
+      if (!alive.current) return;
+      setStatus(st);
+      setSources(so.items);
+      setJobs(jo.items);
+      setClips(cl.items);
+      setQueue(qu.items);
+      setIntegrations(it.integrations);
+      setError(null);
+    } catch (err) {
+      if (!alive.current) return;
+      setError((err as Error).message);
+    } finally {
+      if (alive.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    alive.current = true;
+    void refresh();
+    const t = setInterval(() => void refresh(), pollMs);
+    return () => {
+      alive.current = false;
+      clearInterval(t);
+    };
+  }, [refresh, pollMs]);
+
+  return { status, sources, jobs, clips, queue, integrations, error, loading, refresh, busy, setBusy };
+}
