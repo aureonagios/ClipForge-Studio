@@ -117,7 +117,7 @@ surfaced in the dashboard.
 | | Transport | Auth |
 |---|---|---|
 | **Postiz** | `POST /api/public/agent` (agent mode) or `POST /api/posts` with the full `CreatePostDto` | `AGENT_API_KEY` in the body, or a bearer token |
-| **n8n** | `POST` to the production webhook, or `POST /api/v1/workflows/:id/execute` | `X-N8N-API-KEY` header |
+| **workflow engine** | `POST` to the production webhook, or `POST /api/v1/workflows/:id/execute` | `X-N8N-API-KEY` header |
 
 A clip is published through Postiz when Postiz is configured; otherwise it
 goes to the n8n webhook. When both are unavailable the queue entry is marked

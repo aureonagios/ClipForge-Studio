@@ -33,8 +33,10 @@ Paste a YouTube, Twitch or Vimeo link — or drop in a file — and ClipForge:
 4. **Burns in captions** when a transcript is available — karaoke-style, with
    word-level highlighting.
 5. **Renders the long cut** too, if you want it.
-6. **Hands the clips to Postiz** (social accounts, scheduling) or to an **n8n
-   workflow** when you want an approval step in between.
+6. **Hands the clips to Postiz** (social accounts, scheduling) or to a
+   **workflow** when you want an approval step in between. The workflow
+   runtime is ClipForge's own Rust engine — it speaks n8n's API, so n8n
+   itself still works if you prefer it.
 
 Everything happens on one screen: sources, render queue, clip gallery,
 publish queue and integration health.
@@ -46,8 +48,13 @@ publish queue and integration health.
   of a talk or a stream. DigiClip is plugged in as an *optional* upgrade for
   offline transcription, face tracking and LLM-ranked picks.
 - **ClipForge never talks to a social network.** Postiz owns the accounts and
-  the schedule; n8n owns the workflows. If Postiz is not configured, a clip
-  is handed to the n8n webhook instead.
+  the schedule; the workflow engine owns the automation. If Postiz is not
+  configured, a clip is handed to the workflow webhook instead.
+- **The workflow engine is Rust, and it is ours.** n8n's contract is
+  reimplemented in ~2.4k lines instead of shipping 870k lines of backend and
+  1.02M lines of nodes. The same workflow files run unchanged, and the
+  dashboard's n8n integration needed no edit. See
+  [`docs/WORKFLOW-ENGINE.md`](docs/WORKFLOW-ENGINE.md).
 - **It degrades instead of failing.** No ffmpeg filter quirks, no missing
   transcript, no Postiz — each one has a defined fallback, and the dashboard
   tells you which path is live.
@@ -94,6 +101,7 @@ npm run build && npm start      # everything on :4318
 ClipForge-Studio/
 ├── apps/
 │   ├── api/            Express API, pipeline, engines, integrations
+│   ├── rust/           the workflow engine (Rust) — replaces the n8n runtime
 │   ├── dashboard/      React dashboard (web + desktop + Android shell)
 │   ├── desktop/       Electron shell for Windows / macOS / Linux
 │   └── android/       Capacitor project for Android
@@ -145,9 +153,13 @@ values that matter:
 | `CLIPFORGE_DIGICLIP_BIN` | `vendor/digiclip-cli/bin/digiclip` | the optional engine |
 | `POSTIZ_URL` | `http://localhost:3000` | Postiz base URL |
 | `POSTIZ_AGENT_API_KEY` | — | Postiz `AGENT_API_KEY`; enables the agent transport |
-| `N8N_URL` | `http://localhost:5678` | n8n base URL |
-| `N8N_API_KEY` | — | n8n REST API key |
+| `N8N_URL` | `http://localhost:5678` | workflow engine base URL (n8n-compatible) |
+| `N8N_API_KEY` | — | API key for `/api/v1` |
 | `N8N_WEBHOOK_URL` | — | production webhook that receives clip events |
+
+The workflow engine reads its own variables: `CLIPFORGE_WF_PORT`,
+`CLIPFORGE_WF_DB`, `CLIPFORGE_WF_API_KEY`, `CLIPFORGE_WF_WORKFLOWS_DIR` —
+see [`docs/WORKFLOW-ENGINE.md`](docs/WORKFLOW-ENGINE.md).
 
 ## Licence
 

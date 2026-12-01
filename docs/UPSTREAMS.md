@@ -14,7 +14,7 @@ below is what the verification actually found.
 |---|---|---|
 | `DigiClip-CLI/DigiClip-CLI` | **Owner was wrong** | The project exists at **`n1zi/DigiClip-CLI`** — Rust, MIT, "DigiClip clipping engine: offline STT, smart clip picking, captioned 9:16 renders. One portable Rust exe." |
 | `dinqclips/dinqclips` | **Does not exist** | No such user or organisation on GitHub; no repository, no code search hit, no fork or rename trace. It appears to have been invented. |
-| n8n | Exists | `n8n-io/n8n` — 913 MB, 212 k stars, Sustainable Use License |
+| n8n | Exists | `n8n-io/n8n` — 913 MB, 212 k stars, Sustainable Use License. Its **runtime is reimplemented in Rust** inside ClipForge (`apps/rust`) so the product does not have to ship it; n8n itself still works against the same contract. |
 | Postiz | Exists | `gitroomhq/postiz-app` — AGPL-3.0, 42 k stars |
 
 `n1zi` is the account behind DigiClip; the upstream README still links to the

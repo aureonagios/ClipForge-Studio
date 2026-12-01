@@ -16,7 +16,11 @@
     "smoke": "node scripts/smoke-test.mjs",
     "desktop": "npm -w @clipforge/desktop run dev",
     "desktop:dist": "npm -w @clipforge/desktop run dist",
-    "android:sync": "npm -w @clipforge/dashboard run build && npx cap sync android"
+    "android:sync": "npm -w @clipforge/dashboard run build && npx cap sync android",
+    "wf:build": "cargo build --release --manifest-path apps/rust/Cargo.toml",
+    "wf:test": "cargo test --manifest-path apps/rust/Cargo.toml",
+    "wf:start": "apps/rust/target/release/clipforge-wfapi",
+    "wf:verify": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/verify-n8n-rust.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

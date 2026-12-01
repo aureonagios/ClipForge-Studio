@@ -82,10 +82,14 @@ export async function deliver(publishId: string): Promise<PublishRow | undefined
   const row = get<PublishRow>('SELECT * FROM publish_queue WHERE id = ?', publishId);
   if (!row) return undefined;
 
-  const clip = get<{ id: string; title: string; caption: string; hashtags: string; file_path: string | null }>(
-    'SELECT id, title, caption, hashtags, file_path FROM clips WHERE id = ?',
-    row.clip_id,
-  );
+  const clip = get<{
+    id: string;
+    title: string;
+    caption: string;
+    hashtags: string;
+    file_path: string | null;
+    kind: 'short' | 'long';
+  }>('SELECT id, title, caption, hashtags, file_path, kind FROM clips WHERE id = ?', row.clip_id);
   if (!clip) {
     dbRun("UPDATE publish_queue SET status = 'failed', error = ?, updated_at = ? WHERE id = ?", 'clip missing', nowIso(), publishId);
     return get<PublishRow>('SELECT * FROM publish_queue WHERE id = ?', publishId);
@@ -108,6 +112,7 @@ export async function deliver(publishId: string): Promise<PublishRow | undefined
     hashtags,
     target: { provider: row.provider, integrationId: row.integration_id, account: row.account ?? undefined },
     publishAt: row.scheduled_at,
+    kind: clip.kind,
   };
 
   const postiz = new PostizIntegration();

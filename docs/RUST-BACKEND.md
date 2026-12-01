@@ -8,6 +8,14 @@ The question that started this: *"what does it actually buy me if the whole
 backend is one Rust binary?"* The honest way to answer it was to build a
 Rust stand-in for the API's read path and race it against the Node API.
 
+> **Status.** The measurement below is what justified the move. The part that
+> actually shipped is the **workflow engine** in `apps/rust` — a Rust
+> replacement for the n8n runtime that speaks the same `/api/v1` contract, so
+> the dashboard's n8n integration needed no change. See
+> [`docs/WORKFLOW-ENGINE.md`](WORKFLOW-ENGINE.md). The `experiments/rust-probe/`
+> service in this document stays as the measurement harness; it is not the
+> shipped backend.
+
 ## What was built to measure
 
 `experiments/rust-probe/` — a small Rust service that does exactly what the
