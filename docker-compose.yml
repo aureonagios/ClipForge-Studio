@@ -39,6 +39,35 @@ services:
       - workflow-engine
     networks: [clipforge]
 
+  # The Rust API — the port of apps/api. Same routes, same JSON, same database.
+  # Run it INSTEAD of the `clipforge` service above, not next to it:
+  #   docker compose --profile rust-api up -d clipforge-rust
+  # The Node implementation stays in the tree until the Rust one is verified
+  # in production (see docs/RUST-API.md).
+  clipforge-rust:
+    build:
+      context: .
+      dockerfile: apps/rust/Dockerfile.api
+    container_name: clipforge-rust
+    restart: unless-stopped
+    profiles: [rust-api]
+    ports:
+      - '${CLIPFORGE_RUST_PORT:-4318}:4318'
+    environment:
+      CLIPFORGE_PORT: '4318'
+      CLIPFORGE_PUBLIC_URL: ${CLIPFORGE_PUBLIC_URL:-http://localhost:4318}
+      POSTIZ_URL: http://postiz:3000
+      N8N_URL: ${N8N_URL:-http://workflow-engine:5678}
+      POSTIZ_AGENT_API_KEY: ${POSTIZ_AGENT_API_KEY:-}
+      POSTIZ_API_KEY: ${POSTIZ_API_KEY:-}
+      N8N_API_KEY: ${N8N_API_KEY:-}
+      N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://workflow-engine:5678/webhook/clipforge-clip-ready}
+    volumes:
+      - clipforge-rust-data:/app/data
+    depends_on:
+      - workflow-engine
+    networks: [clipforge]
+
   workflow-engine:
     build:
       context: .
@@ -179,6 +208,7 @@ services:
 
 volumes:
   clipforge-data:
+  clipforge-rust-data:
   workflow-engine-data:
   clipforge-postgres-data:
   clipforge-redis-data:

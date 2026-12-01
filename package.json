@@ -2,10 +2,16 @@
   "name": "clipforge-studio",
   "version": "1.0.0",
   "private": true,
-  "description": "ClipForge Studio — turn long-form video into viral shorts and long-form, and automate every social channel from one dashboard.",
+  "description": "ClipForge Studio \u2014 turn long-form video into viral shorts and long-form, and automate every social channel from one dashboard.",
   "license": "MIT",
-  "engines": { "node": ">=22.5.0" },
-  "workspaces": ["apps/api", "apps/dashboard", "apps/desktop"],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "workspaces": [
+    "apps/api",
+    "apps/dashboard",
+    "apps/desktop"
+  ],
   "scripts": {
     "dev": "concurrently -n api,dash -c cyan,magenta \"npm -w @clipforge/api run dev\" \"npm -w @clipforge/dashboard run dev\"",
     "build": "npm -w @clipforge/api run build && npm -w @clipforge/dashboard run build",
@@ -20,7 +26,13 @@
     "wf:build": "cargo build --release --manifest-path apps/rust/Cargo.toml",
     "wf:test": "cargo test --manifest-path apps/rust/Cargo.toml",
     "wf:start": "apps/rust/target/release/clipforge-wfapi",
-    "wf:verify": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/verify-n8n-rust.mjs"
+    "wf:verify": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/verify-n8n-rust.mjs",
+    "api:build": "cargo build --release --manifest-path apps/rust/Cargo.toml",
+    "api:start": "apps/rust/target/release/clipforge-api",
+    "api:parity": "node scripts/verify-api-parity.mjs",
+    "api:pipeline-parity": "node scripts/verify-pipeline-parity.mjs",
+    "api:bench": "node scripts/bench-rust-api.mjs",
+    "api:integration": "node scripts/verify-rust-integration.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

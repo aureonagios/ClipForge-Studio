@@ -4,6 +4,7 @@
 //! the same `/api/v1` contract, so the dashboard's existing n8n integration
 //! keeps working without a single change.
 
+pub mod api;
 pub mod engine;
 pub mod expr;
 pub mod model;
