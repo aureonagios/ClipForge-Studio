@@ -1,0 +1,213 @@
+//! The ClipForge API configuration — a faithful port of `apps/api/src/config.ts`.
+//!
+//! Every variable name, default and fallback matches the TypeScript config,
+//! so the dashboard, the desktop shell and the docker-compose file keep
+//! working against either runtime.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+/// The repository root — `apps/rust` → `apps` → the root.
+fn repo_root() -> PathBuf {
+    let raw = match std::env::var("CLIPFORGE_REPO_ROOT") {
+        Ok(root) => PathBuf::from(root),
+        Err(_) => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
+    };
+    // Resolve `..` so the paths the API reports match the Node ones exactly.
+    std::fs::canonicalize(&raw).unwrap_or(raw)
+}
+
+fn env_str(name: &str, fallback: &str) -> String {
+    match std::env::var(name) {
+        Ok(v) if !v.is_empty() => v,
+        _ => fallback.to_string(),
+    }
+}
+
+fn env_num(name: &str, fallback: f64) -> f64 {
+    match std::env::var(name) {
+        Ok(v) => match v.parse::<f64>() {
+            Ok(n) if n.is_finite() => n,
+            _ => fallback,
+        },
+        Err(_) => fallback,
+    }
+}
+
+fn env_list(name: &str) -> Vec<String> {
+    env_str(name, "")
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub repo_root: PathBuf,
+    pub data: PathBuf,
+    pub media: PathBuf,
+    pub jobs: PathBuf,
+    pub uploads: PathBuf,
+    pub db: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub struct HttpConfig {
+    pub cors_origins: Vec<String>,
+    pub body_limit: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MediaConfig {
+    pub ffmpeg: String,
+    pub ffprobe: String,
+    pub yt_dlp: String,
+    pub loudness_lufs: f64,
+    pub loudness_tp: f64,
+    pub default_width: u32,
+    pub default_height: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct DigiClipConfig {
+    pub bin: String,
+    pub timeout_ms: u64,
+    pub provider: String,
+    pub api_key: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PostizConfig {
+    pub url: String,
+    pub agent_api_key: String,
+    pub api_key: String,
+    pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct N8nConfig {
+    pub url: String,
+    pub api_key: String,
+    pub webhook_url: String,
+    pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct LlmConfig {
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub env: String,
+    pub host: String,
+    pub port: u16,
+    pub paths: Paths,
+    pub http: HttpConfig,
+    pub concurrency: usize,
+    pub media: MediaConfig,
+    pub digiclip: DigiClipConfig,
+    pub postiz: PostizConfig,
+    pub n8n: N8nConfig,
+    pub llm: LlmConfig,
+}
+
+impl Config {
+    fn load() -> Config {
+        let root = repo_root();
+        let data = PathBuf::from(env_str(
+            "CLIPFORGE_DATA_DIR",
+            root.join("data").to_string_lossy().as_ref(),
+        ));
+        let cors_origins = {
+            let list = env_list("CLIPFORGE_CORS_ORIGINS");
+            if list.is_empty() {
+                vec![
+                    "http://localhost:5173".into(),
+                    "http://127.0.0.1:5173".into(),
+                    "http://localhost:4173".into(),
+                ]
+            } else {
+                list
+            }
+        };
+
+        Config {
+            env: env_str("NODE_ENV", "development"),
+            host: env_str("CLIPFORGE_HOST", "0.0.0.0"),
+            port: env_num("CLIPFORGE_PORT", 4318.0) as u16,
+            paths: Paths {
+                repo_root: root.clone(),
+                media: data.join("media"),
+                jobs: data.join("jobs"),
+                uploads: data.join("uploads"),
+                db: data.join("clipforge.db"),
+                data,
+            },
+            http: HttpConfig {
+                cors_origins,
+                body_limit: env_str("CLIPFORGE_BODY_LIMIT", "512mb"),
+            },
+            concurrency: env_num("CLIPFORGE_CONCURRENCY", 2.0).max(1.0) as usize,
+            media: MediaConfig {
+                ffmpeg: env_str("CLIPFORGE_FFMPEG", "ffmpeg"),
+                ffprobe: env_str("CLIPFORGE_FFPROBE", "ffprobe"),
+                yt_dlp: env_str("CLIPFORGE_YTDLP", "yt-dlp"),
+                loudness_lufs: env_num("CLIPFORGE_LOUDNESS_LUFS", -14.0),
+                loudness_tp: env_num("CLIPFORGE_LOUDNESS_TP", -1.5),
+                default_width: env_num("CLIPFORGE_WIDTH", 1080.0) as u32,
+                default_height: env_num("CLIPFORGE_HEIGHT", 1920.0) as u32,
+            },
+            digiclip: DigiClipConfig {
+                bin: env_str(
+                    "CLIPFORGE_DIGICLIP_BIN",
+                    root.join("vendor/digiclip-cli/bin/digiclip").to_string_lossy().as_ref(),
+                ),
+                timeout_ms: env_num("CLIPFORGE_DIGICLIP_TIMEOUT_MS", 30.0 * 60.0 * 1000.0) as u64,
+                provider: env_str("CLIPFORGE_DIGICLIP_PROVIDER", "openrouter"),
+                api_key: env_str("CLIPFORGE_DIGICLIP_API_KEY", ""),
+                model: env_str("CLIPFORGE_DIGICLIP_MODEL", ""),
+            },
+            postiz: PostizConfig {
+                url: env_str("POSTIZ_URL", "http://localhost:3000"),
+                agent_api_key: env_str("POSTIZ_AGENT_API_KEY", ""),
+                api_key: env_str("POSTIZ_API_KEY", ""),
+                timeout_ms: env_num("POSTIZ_TIMEOUT_MS", 30_000.0) as u64,
+            },
+            n8n: N8nConfig {
+                url: env_str("N8N_URL", "http://localhost:5678"),
+                api_key: env_str("N8N_API_KEY", ""),
+                webhook_url: env_str("N8N_WEBHOOK_URL", ""),
+                timeout_ms: env_num("N8N_TIMEOUT_MS", 20_000.0) as u64,
+            },
+            llm: LlmConfig {
+                base_url: env_str("CLIPFORGE_LLM_BASE_URL", "https://api.openai.com/v1"),
+                api_key: env_str("CLIPFORGE_LLM_API_KEY", ""),
+                model: env_str("CLIPFORGE_LLM_MODEL", "gpt-4o-mini"),
+            },
+        }
+    }
+}
+
+/// The process-wide configuration.
+pub fn config() -> &'static Config {
+    static CONFIG: OnceLock<Config> = OnceLock::new();
+    CONFIG.get_or_init(Config::load)
+}
+
+/// The public base URL of this ClipForge instance.
+pub fn clipforge_url() -> String {
+    let base = std::env::var("CLIPFORGE_PUBLIC_URL")
+        .unwrap_or_else(|_| format!("http://localhost:{}", config().port));
+    base.trim_end_matches('/').to_string()
+}
+
+/// The process environment as a map — the `$env` root of the workflow engine.
+pub fn env_map() -> HashMap<String, String> {
+    std::env::vars().collect()
+}

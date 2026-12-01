@@ -253,8 +253,8 @@ export async function runJob(jobId: string): Promise<void> {
     setJob(jobId, { status: 'done', stage: 'complete', progress: 1 });
 
     // Hand the finished clips to n8n so a workflow can drive the publishing.
-    const clips = all<{ id: string; file_path: string; title: string; caption: string }>(
-      'SELECT id, file_path, title, caption FROM clips WHERE job_id = ?',
+    const clips = all<{ id: string; file_path: string; title: string; caption: string; kind: string }>(
+      'SELECT id, file_path, title, caption, kind FROM clips WHERE job_id = ?',
       jobId,
     );
     const n8n = new N8nIntegration();
@@ -266,6 +266,8 @@ export async function runJob(jobId: string): Promise<void> {
           title: c.title,
           caption: c.caption,
           fileUrl: `${clipforgeUrl()}/media/${c.file_path}`,
+          // The workflow branches on the clip's kind.
+          kind: c.kind,
           jobId,
         });
       } catch (err) {

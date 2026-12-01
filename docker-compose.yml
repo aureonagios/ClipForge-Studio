@@ -2,9 +2,14 @@
 #
 #   docker compose up -d
 #
-#   API + dashboard   http://localhost:4318
-#   n8n               http://localhost:5678
-#   Postiz            http://localhost:4007
+#   API + dashboard      http://localhost:4318
+#   workflow engine      http://localhost:5678   (Rust — replaces n8n)
+#   Postiz               http://localhost:4007
+#
+# The workflow engine is the Rust service in apps/rust. It owns port 5678 and
+# speaks n8n's own /api/v1 contract, so the dashboard's n8n integration works
+# without a change. The upstream n8n container is still there for anyone who
+# wants it: `docker compose --profile legacy-n8n up -d` (it moves to 5679).
 #
 # The Postiz service needs PostgreSQL, Redis and a Temporal cluster, so the
 # stack is heavier than ClipForge alone. If you only want the clip factory,
@@ -23,21 +28,74 @@ services:
       CLIPFORGE_PORT: '4318'
       CLIPFORGE_PUBLIC_URL: ${CLIPFORGE_PUBLIC_URL:-http://localhost:4318}
       POSTIZ_URL: http://postiz:3000
-      N8N_URL: http://n8n:5678
+      N8N_URL: ${N8N_URL:-http://workflow-engine:5678}
       POSTIZ_AGENT_API_KEY: ${POSTIZ_AGENT_API_KEY:-}
       POSTIZ_API_KEY: ${POSTIZ_API_KEY:-}
       N8N_API_KEY: ${N8N_API_KEY:-}
-      N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-}
+      N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://workflow-engine:5678/webhook/clipforge-clip-ready}
     volumes:
       - clipforge-data:/app/data
+    depends_on:
+      - workflow-engine
+    networks: [clipforge]
+
+  # The Rust API — the port of apps/api. Same routes, same JSON, same database.
+  # Run it INSTEAD of the `clipforge` service above, not next to it:
+  #   docker compose --profile rust-api up -d clipforge-rust
+  # The Node implementation stays in the tree until the Rust one is verified
+  # in production (see docs/RUST-API.md).
+  clipforge-rust:
+    build:
+      context: .
+      dockerfile: apps/rust/Dockerfile.api
+    container_name: clipforge-rust
+    restart: unless-stopped
+    profiles: [rust-api]
+    ports:
+      - '${CLIPFORGE_RUST_PORT:-4318}:4318'
+    environment:
+      CLIPFORGE_PORT: '4318'
+      CLIPFORGE_PUBLIC_URL: ${CLIPFORGE_PUBLIC_URL:-http://localhost:4318}
+      POSTIZ_URL: http://postiz:3000
+      N8N_URL: ${N8N_URL:-http://workflow-engine:5678}
+      POSTIZ_AGENT_API_KEY: ${POSTIZ_AGENT_API_KEY:-}
+      POSTIZ_API_KEY: ${POSTIZ_API_KEY:-}
+      N8N_API_KEY: ${N8N_API_KEY:-}
+      N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://workflow-engine:5678/webhook/clipforge-clip-ready}
+    volumes:
+      - clipforge-rust-data:/app/data
+    depends_on:
+      - workflow-engine
+    networks: [clipforge]
+
+  workflow-engine:
+    build:
+      context: .
+      dockerfile: apps/rust/Dockerfile
+    container_name: clipforge-workflow-engine
+    restart: unless-stopped
+    ports:
+      - '5678:5678'
+    environment:
+      CLIPFORGE_WF_PORT: '5678'
+      CLIPFORGE_WF_DB: /data/clipforge-wf.db
+      # When set, /api/v1 requires this key in the X-N8N-API-KEY header.
+      CLIPFORGE_WF_API_KEY: ${N8N_API_KEY:-}
+      POSTIZ_URL: http://postiz:3000
+      POSTIZ_AGENT_API_KEY: ${POSTIZ_AGENT_API_KEY:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+    volumes:
+      - workflow-engine-data:/data
+      - ./integrations/n8n/workflows:/app/integrations/n8n/workflows:ro
     networks: [clipforge]
 
   n8n:
     image: n8nio/n8n:latest
     container_name: clipforge-n8n
     restart: unless-stopped
+    profiles: [legacy-n8n]
     ports:
-      - '5678:5678'
+      - '5679:5678'
     environment:
       N8N_HOST: localhost
       N8N_PORT: '5678'
@@ -150,6 +208,8 @@ services:
 
 volumes:
   clipforge-data:
+  clipforge-rust-data:
+  workflow-engine-data:
   clipforge-postgres-data:
   clipforge-redis-data:
   n8n-data:
