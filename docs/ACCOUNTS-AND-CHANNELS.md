@@ -60,18 +60,25 @@ parity harness still passes:
 
 ```sql
 CREATE TABLE row_owners (
-  table_name  TEXT NOT NULL,
+  kind        TEXT NOT NULL,   -- clip | job | source | publish | device | task
   row_id      TEXT NOT NULL,
-  owner_id    TEXT NOT NULL,
+  owner_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at  TEXT NOT NULL,
-  PRIMARY KEY (table_name, row_id)
+  PRIMARY KEY (kind, row_id)
 );
 ```
 
 - A row with **no owner** is shared — everybody sees it (this is how the old
   single-user data stays visible).
 - A row with an owner is visible only to that person.
-- The filter happens in Rust after the query, not in SQL.
+- The filter runs **inside the SQL query**, not after it. Two things follow:
+  a `LIMIT` counts only the rows the person may see, so their own older
+  clips cannot fall off the end of the list; and the API does not make one
+  lookup per row on the way.
+- A **clip belongs to the person whose job produced it**. The render runs in
+  the background, so it looks the owner up from the job and stamps the clip
+  with it. Without that a clip has no owner, an unowned row is shared, and
+  every person in the studio sees every clip.
 
 ---
 
@@ -160,8 +167,9 @@ GET    /api/social/defaults    where a publish goes when nobody says
 ## 6. Proving it
 
 ```bash
-npm run api:auth     # 26 probes — accounts, sessions, ownership
-npm run api:social   # 30 probes — claims, channels, mailboxes, connect, sync
+npm run api:auth      # 26 probes — accounts, sessions, ownership
+npm run api:social    # 30 probes — claims, channels, mailboxes, connect, sync
+npm run api:ownership # 10 probes — a real render, and who can see the clip
 ```
 
 Both stand up a real API against a temp database (and a fake Postiz), and

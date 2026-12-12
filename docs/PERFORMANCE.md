@@ -112,6 +112,48 @@ Rust":
 Both are architectural, not language problems. They can be had with or
 without Rust.
 
+## Many people in one studio
+
+One API process, one SQLite file, thirty accounts. Measured with the harness
+in `verify/bench-scale.cjs`:
+
+| | |
+|---|---|
+| Accounts created | 30 — **354 ms each** (PBKDF2 at 600 000 iterations) |
+| Rows in the studio | 16 500 clips + 1 500 agent tasks, spread across the 30 people |
+| SQLite file | **7.0 MB** — 444 bytes a row |
+| One person's 300 clips | 26 ms |
+| 600 authenticated `GET /api/clips` | 12.1 s → **50 req/s** (all 200) |
+| Memory, empty → loaded | 6.8 MB → **15–18 MB** RSS |
+| The same 600 calls on an empty studio | 0.39 s → **1 550 req/s** |
+
+The harness proves two things beyond the speed: person 0 gets exactly 300
+rows and all 300 are their own, person 1 the same, and neither sees a row of
+the other's. A `LIMIT` that counts rows you may not see would push your own
+older clips off the end of the list — the filter runs inside the query, so it
+cannot.
+
+**Why 55 req/s and not more.** The list query walks the `created_at` index
+and asks `row_owners` one indexed question per candidate row. On this
+studio — 30 people with 500 clips each, interleaved — finding 300 of your
+own rows means walking about 9 000 of them, and that walk is 11 ms of the
+20 ms request. The other 9 ms is turning 300 rows into JSON.
+
+Four shapes measured on the same 15 000-row database:
+
+| Shape | Per query |
+|---|---|
+| no filter at all | 1.1 ms |
+| `NOT EXISTS` — what ships | 11.3 ms |
+| owner-index `UNION` the shared rows | 15.5 ms |
+| owner-index only (a shared sentinel) | 8.5 ms |
+
+The sentinel is the fastest and was still not worth it: it needs every row
+stamped, including the ones the old TypeScript API left behind, and it buys
+3 ms on a query the dashboard calls once every few seconds. The `NOT EXISTS`
+form also keeps the simpler rule — *a row nobody owns is shared* — with
+nothing to migrate.
+
 ## Reproducing the A/B
 
 ```bash
