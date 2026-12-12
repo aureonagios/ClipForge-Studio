@@ -133,6 +133,19 @@ the other's. A `LIMIT` that counts rows you may not see would push your own
 older clips off the end of the list — the filter runs inside the query, so it
 cannot.
 
+The same harness at three studio sizes, 30 people each:
+
+| Clips per person | Rows | 600 authenticated reads | Memory | One person's list |
+|---|---|---|---|---|
+| 50 | 3 000 | 1.66 s → **361 req/s** | 10.0 MB | 5 ms |
+| 150 | 6 000 | 4.67 s → **128 req/s** | 11.7 MB | 13 ms |
+| 500 | 15 000 | 12.1 s → **50 req/s** | 17.9 MB | 26 ms |
+| 0 (accounts only) | 0 | 0.39 s → **1 550 req/s** | 9.1 MB | — |
+
+Every one of those reads returns a whole page of clips, which is the heaviest
+request the dashboard makes. The dashboard polls every 2 seconds, six calls a
+poll, so one person with the tab open is about 3 requests a second.
+
 **Why 55 req/s and not more.** The list query walks the `created_at` index
 and asks `row_owners` one indexed question per candidate row. On this
 studio — 30 people with 500 clips each, interleaved — finding 300 of your
