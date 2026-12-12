@@ -148,6 +148,16 @@ pub struct SocialConfig {
     pub sync_enabled: bool,
 }
 
+/// The Conway Automaton -- the third-party agent runtime ClipForge can
+/// call. The path is empty until somebody points it at the bridge.
+#[derive(Debug, Clone)]
+pub struct AutomatonConfig {
+    /// The path to `apps/automaton-bridge/src/run.mjs`. Empty means off.
+    pub bridge: String,
+    /// How long one call may take.
+    pub timeout_ms: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct LlmConfig {
     pub base_url: String,
@@ -168,6 +178,7 @@ pub struct Config {
     pub postiz: PostizConfig,
     pub n8n: N8nConfig,
     pub llm: LlmConfig,
+    pub automaton: AutomatonConfig,
     pub scheduler: SchedulerConfig,
     pub security: SecurityConfig,
     pub auth: AuthConfig,
@@ -253,6 +264,10 @@ impl Config {
                 connect_path: env_str("CLIPFORGE_POSTIZ_CONNECT_PATH", "/channels"),
                 sync_interval_ms: env_num("CLIPFORGE_SOCIAL_SYNC_INTERVAL_MS", 300_000.0).max(30_000.0) as u64,
                 sync_enabled: env_str("CLIPFORGE_SOCIAL_SYNC_ENABLED", "true") != "false",
+            },
+            automaton: AutomatonConfig {
+                bridge: env_str("CLIPFORGE_AUTOMATON_BRIDGE", ""),
+                timeout_ms: env_num("CLIPFORGE_AUTOMATON_TIMEOUT_MS", 120_000.0) as u64,
             },
             llm: LlmConfig {
                 base_url: env_str("CLIPFORGE_LLM_BASE_URL", "https://api.openai.com/v1"),

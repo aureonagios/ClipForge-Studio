@@ -41,7 +41,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 
 /// Every tool, with the schema the model sees.
 pub fn tool_definitions() -> Vec<Value> {
-    vec![
+    let mut tools = vec![
         tool(
             "list_sources",
             "List every source video that has been brought into the studio.",
@@ -149,7 +149,10 @@ pub fn tool_definitions() -> Vec<Value> {
             json!({ "summary": { "type": "string" } }),
             &["summary"],
         ),
-    ]
+    ];
+    // The Conway Automaton, when it is wired in.
+    tools.extend(super::automaton::tool_definitions());
+    tools
 }
 
 /// The system prompt — what the model is, and what it may do.
@@ -380,6 +383,7 @@ async fn run_tool(state: &AppState, name: &str, args: Value) -> Result<String, S
             let summary = arg_str(&args, "summary");
             Ok(json!({ "done": true, "summary": summary }).to_string())
         }
+        "automaton_status" | "automaton_run" => super::automaton::run(name, &args).await,
         other => Err(format!("there is no tool called {}", other)),
     }
 }

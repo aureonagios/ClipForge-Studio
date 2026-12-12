@@ -39,6 +39,8 @@
     "api:social": "node scripts/verify-social.mjs",
     "api:ownership": "node --disable-warning=ExperimentalWarning scripts/verify-ownership.mjs",
     "api:security": "node scripts/verify-security.mjs",
+    "api:automaton": "node scripts/verify-automaton.mjs",
+    "automaton:fetch": "node scripts/fetch-automaton.mjs",
     "icons:pwa": "node scripts/generate-pwa-icons.mjs",
     "icons:android": "node scripts/generate-android-icons.mjs"
   },

@@ -20,3 +20,6 @@ apps/android/android/local.properties
 # Rust workflow engine
 apps/rust/target/
 data/clipforge-wf.db*
+
+# The Conway Automaton — third-party, fetched and built, never committed
+vendor/automaton/
