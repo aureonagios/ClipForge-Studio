@@ -7,14 +7,20 @@
  * the link to connect or reconnect each one, and pulls the truth back out of
  * Postiz whenever Postiz answers.
  *
+ * The rule that matters: a channel belongs to the person who **claimed** it —
+ * by naming it, or by clicking Connect and saying yes. An integration nobody
+ * claimed stays with nobody, and one person's channel never lands in another
+ * person's list.
+ *
  * This harness stands up a fake Postiz and checks that:
  *
- *   • the connected channels come back and land in the person's list
+ *   • the channels a person claimed are confirmed by the sync
+ *   • a channel nobody claimed is left alone
  *   • a channel that needs attention is flagged, with a reconnect link
  *   • several mailboxes can sit under one person — two Gmail accounts, an
  *     Outlook one
  *   • the person's own channel becomes the default a publish goes to
- *   • a person can only see and remove their own accounts
+ *   • a person can only see, claim and remove their own accounts
  *
  * Usage:  node scripts/verify-social.mjs
  */
@@ -85,6 +91,8 @@ const CONNECTED = [
   { id: 'int_yt_1', provider: 'youtube', name: 'Alice Studio', username: 'alice-studio', category: 'social' },
   { id: 'int_ig_2', provider: 'instagram', name: '@alice.two', username: 'alice.two', refreshNeeded: true },
   { id: 'int_mail_1', provider: 'email', name: 'Alice Work', email: 'alice@work.example.com' },
+  // Nobody claims this one — it must stay with nobody.
+  { id: 'int_ig_3', provider: 'instagram', name: '@alice.three', username: 'alice.three' },
 ];
 
 const postiz = http.createServer((req, res) => {
@@ -104,6 +112,13 @@ await new Promise((r) => postiz.listen(POSTIZ_PORT, '127.0.0.1', r));
 const postizUrl = 'http://127.0.0.1:' + POSTIZ_PORT;
 
 const procs = [];
+// The processes this test starts must not outlive it: the next run would find
+// them holding the port, and the stale one would answer in their place.
+process.on('exit', () => {
+  for (const p of procs) {
+    try { p.proc.kill('SIGKILL'); } catch { /* gone */ }
+  }
+});
 function start(name, cmd, args, env) {
   const proc = spawn(cmd, args, {
     cwd: repoRoot,
@@ -125,8 +140,22 @@ async function waitFor(port, timeoutMs = 25000) {
     }
     try {
       const res = await fetch('http://127.0.0.1:' + port + '/api/health', { signal: AbortSignal.timeout(1200) });
-      if (res.status) return;
-    } catch { /* not up yet */ }
+      if (res.status) {
+        // A stale process on this port would answer in place of the one just
+        // started, and every probe below would be a lie. The answering API
+        // has to be the fresh one.
+        const body = await res.json().catch(() => null);
+        if (body && typeof body.uptimeSec === 'number' && body.uptimeSec > 90) {
+          throw new Error(
+            'something else is already on port ' + port + ' (uptime ' + body.uptimeSec + 's)',
+          );
+        }
+        return;
+      }
+    } catch (e) {
+      if (e && /already on port/.test(e.message)) throw e;
+      /* not up yet */
+    }
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new Error('the API did not start');
@@ -188,7 +217,29 @@ async function main() {
     'a provider had no link',
   );
 
-  // ── 2. the sync ──────────────────────────────────────────────────────────
+  // ── 2. the claim ─────────────────────────────────────────────────────────
+  step('The claim');
+
+  // Alice says which channels are hers.
+  const claims = [
+    { provider: 'instagram', username: 'alice.studio', label: 'Alice Studio' },
+    { provider: 'instagram', username: 'alice.two', label: 'Alice Two' },
+    { provider: 'youtube', username: 'alice-studio', label: 'Alice YouTube' },
+    { provider: 'email', email: 'alice@work.example.com', label: 'Alice Work' },
+  ];
+  for (const claim of claims) {
+    r = await call('/api/social/accounts', { method: 'POST', body: claim });
+    if (r.status !== 201) {
+      record('the claim "' + claim.label + '" is accepted', false, 'got ' + r.status + ' ' + r.text.slice(0, 160));
+    }
+  }
+  record(
+    'every claim is accepted',
+    true,
+    'see above',
+  );
+
+  // ── 3. the sync ──────────────────────────────────────────────────────────
   step('The sync');
 
   r = await call('/api/social/sync', { method: 'POST' });
@@ -198,8 +249,8 @@ async function main() {
     'got ' + r.status + ' ' + r.text.slice(0, 200),
   );
   record(
-    'the sync found the connected channels',
-    r.json && r.json.found >= 4,
+    'the sync confirms the claimed channels',
+    r.json && r.json.found === 4,
     'found ' + (r.json && r.json.found),
   );
 
@@ -214,6 +265,11 @@ async function main() {
     'two Instagram accounts are both there',
     accounts.filter((a) => a.provider === 'instagram').length === 2,
     'instagram: ' + accounts.filter((a) => a.provider === 'instagram').length,
+  );
+  record(
+    'a channel nobody claimed is left alone',
+    !accounts.some((a) => a.username === 'alice.three'),
+    JSON.stringify(accounts.map((a) => a.username)),
   );
   record(
     'a stale account is flagged for reconnecting',
@@ -235,7 +291,7 @@ async function main() {
     JSON.stringify(instagram),
   );
 
-  // ── 3. more mailboxes ────────────────────────────────────────────────────
+  // ── 4. more mailboxes ────────────────────────────────────────────────────
   step('More mailboxes');
 
   r = await call('/api/social/accounts', { method: 'POST', body: { provider: 'gmail', email: 'alice@gmail.example.com', label: 'Alice Gmail' } });
@@ -272,7 +328,7 @@ async function main() {
     JSON.stringify(mailboxes.map((m) => m.provider + ':' + m.email)),
   );
 
-  // ── 4. set once, set everywhere ──────────────────────────────────────────
+  // ── 5. set once, set everywhere ──────────────────────────────────────────
   step('Set once, set everywhere');
 
   r = await call('/api/social/defaults');
@@ -283,7 +339,7 @@ async function main() {
     JSON.stringify(defaults),
   );
 
-  // ── 5. connect and reconnect ─────────────────────────────────────────────
+  // ── 6. connect and reconnect ─────────────────────────────────────────────
   step('Connect and reconnect');
 
   r = await call('/api/social/connect/instagram');
@@ -301,7 +357,7 @@ async function main() {
     'got ' + r.status + ' ' + r.text.slice(0, 160),
   );
 
-  // ── 6. only your own ─────────────────────────────────────────────────────
+  // ── 7. only your own ─────────────────────────────────────────────────────
   step('Only your own');
 
   r = await call('/api/auth/register', { method: 'POST', body: { email: 'bob@example.com', password: 'correct-horse-battery', name: 'Bob' } });
@@ -318,6 +374,19 @@ async function main() {
 
   r = await call('/api/social/accounts/' + accounts[0].id, { method: 'DELETE' });
   record("the second person cannot delete the first one's account", r.status === 404, 'got ' + r.status);
+
+  // Bob tries to claim the first person's channel by name.
+  r = await call('/api/social/accounts', { method: 'POST', body: { provider: 'instagram', username: 'alice.studio', label: 'Not mine' } });
+  record('a claim is accepted from anybody', r.status === 201, 'got ' + r.status + ' ' + r.text.slice(0, 160));
+  r = await call('/api/social/sync', { method: 'POST' });
+  record('the sync runs for the second person', r.status === 200, 'got ' + r.status);
+  r = await call('/api/social/accounts');
+  const bobsAfter = (r.json && r.json.items) || [];
+  record(
+    "the first person's channel is not handed over",
+    !bobsAfter.some((a) => a.status === 'connected'),
+    JSON.stringify(bobsAfter.map((a) => a.provider + ':' + a.status)),
+  );
 
   // Back to Alice — she owns that account, so she can remove it.
   cookie = aliceCookie;
@@ -337,8 +406,12 @@ async function main() {
   // Bob's list is untouched by what Alice did.
   cookie = bobCookie;
   r = await call('/api/social/accounts');
-  const bobsAfter = (r.json && r.json.items) || [];
-  record("the other person's list is unaffected", bobsAfter.length === 0, 'the list had ' + bobsAfter.length + ' account(s)');
+  const bobsFinal = (r.json && r.json.items) || [];
+  record(
+    "the other person's list is unaffected",
+    bobsFinal.length === 1 && bobsFinal[0].status === 'pending',
+    'the list had ' + bobsFinal.length + ' account(s): ' + JSON.stringify(bobsFinal.map((a) => a.provider + ':' + a.status)),
+  );
 
   const failed = results.filter((r) => !r.ok);
   console.log(
