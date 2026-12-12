@@ -263,6 +263,7 @@ async fn run_tool(state: &AppState, name: &str, args: Value) -> Result<String, S
             let title = arg_str(&args, "title");
             let response = routes::create_source(
                 axum::extract::State(state.clone()),
+                axum::extract::Extension(super::auth::CurrentUser::machine()),
                 axum::Json(json!({ "url": url, "title": title })),
             )
             .await;
@@ -295,6 +296,7 @@ async fn run_tool(state: &AppState, name: &str, args: Value) -> Result<String, S
             });
             let response = routes::create_job(
                 axum::extract::State(state.clone()),
+                axum::extract::Extension(super::auth::CurrentUser::machine()),
                 axum::Json(payload),
             )
             .await;
@@ -319,6 +321,7 @@ async fn run_tool(state: &AppState, name: &str, args: Value) -> Result<String, S
             });
             let response = routes::enqueue_publish(
                 axum::extract::State(state.clone()),
+                axum::extract::Extension(super::auth::CurrentUser::machine()),
                 axum::Json(payload),
             )
             .await;

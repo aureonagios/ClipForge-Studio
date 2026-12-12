@@ -1,11 +1,17 @@
 import type {
   AgentTask,
+  AuthStatus,
+  AuthUser,
   ChatAnswer,
   ChatMessage,
   Clip,
   IntegrationStatus,
   Job,
   PublishEntry,
+  SocialAccount,
+  SocialDefaults,
+  SocialProvider,
+  SocialSyncResult,
   Source,
   StatusResponse,
   SystemReport,
@@ -63,6 +69,11 @@ export function hasApiKey(): boolean {
   return API_KEY.length > 0;
 }
 
+/** The key itself, for the studio that wants to sign in with it. */
+export function getApiKey(): string {
+  return API_KEY;
+}
+
 /** An error that knows its HTTP status — 401 means "ask for the key". */
 export class ApiError extends Error {
   status: number;
@@ -81,10 +92,10 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers,
+    // The session lives in a cookie, so the browser has to be told to carry
+    // it — even when the dashboard and the API sit on different origins.
+    credentials: 'include',
   });
-  if (res.status === 401) {
-    throw new ApiError('this API needs a key', 401);
-  }
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
     try {
@@ -92,6 +103,11 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
       if (body.error) detail = body.error;
     } catch {
       /* keep status text */
+    }
+    // A 401 is either 'the studio wants a key' or 'that password is wrong' —
+    // the server says which, so its words are kept.
+    if (res.status === 401 && detail.startsWith('4')) {
+      detail = 'this API needs a key';
     }
     throw new ApiError(detail, res.status);
   }
@@ -122,6 +138,7 @@ export const api = {
     return new Promise<Source>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${BASE}/api/sources/upload?name=${encodeURIComponent(file.name)}`);
+      xhr.withCredentials = true;
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100));
       };
@@ -169,8 +186,7 @@ export const api = {
   }) => req<PublishEntry>('/api/publish/queue', { method: 'POST', body: JSON.stringify(payload) }),
   retryPublish: (id: string) => req<PublishEntry>(`/api/publish/queue/${id}/retry`, { method: 'POST' }),
 
-  // ── the lock ────────────────────────────────────────────────────────────
-  authStatus: () => req<{ required: boolean; ok: boolean }>('/api/auth/status'),
+  // ── the studio key ───────────────────────────────────────────────────────
   login: (key: string) =>
     req<{ ok: boolean; required: boolean }>('/api/auth/login', {
       method: 'POST',
@@ -186,6 +202,42 @@ export const api = {
   createAgentTask: (payload: { title?: string; prompt: string; schedule?: number }) =>
     req<AgentTask>('/api/agent/tasks', { method: 'POST', body: JSON.stringify(payload) }),
   runAgentTask: (id: string) => req<AgentTask>(`/api/agent/tasks/${id}/run`, { method: 'POST' }),
+
+  // ── the people ───────────────────────────────────────────────────────────
+  authStatus: () => req<AuthStatus>('/api/auth/status'),
+  authMe: () =>
+    req<{ ok: boolean; signedIn: boolean; user: AuthUser | null }>('/api/auth/me'),
+  register: (body: { email: string; password: string; name?: string }) =>
+    req<{ ok: boolean; user: AuthUser }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  signin: (body: { email: string; password: string }) =>
+    req<{ ok: boolean; user: AuthUser }>('/api/auth/signin', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Where to send the browser for Google's own sign-in screen. */
+  googleStartUrl: () => `${BASE}/api/auth/google/start`,
+
+  // ── the channels ─────────────────────────────────────────────────────────
+  socialProviders: () => req<{ providers: SocialProvider[] }>('/api/social/providers'),
+  socialAccounts: () => req<{ items: SocialAccount[] }>('/api/social/accounts'),
+  addSocialAccount: (body: { provider: string; email?: string; label?: string }) =>
+    req<{ ok: boolean; account: SocialAccount; connectUrl: string }>('/api/social/accounts', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  removeSocialAccount: (id: string) =>
+    req<{ ok: boolean }>(`/api/social/accounts/${id}`, { method: 'DELETE' }),
+  socialSync: () => req<SocialSyncResult>('/api/social/sync', { method: 'POST' }),
+  socialConnect: (provider: string) =>
+    req<{ ok: boolean; provider: string; connectUrl: string }>(`/api/social/connect/${provider}`),
+  socialReconnect: (provider: string, account: string) =>
+    req<{ ok: boolean; provider: string; connectUrl: string }>(
+      `/api/social/reconnect/${provider}/${account}`,
+    ),
+  socialDefaults: () => req<{ defaults: SocialDefaults }>('/api/social/defaults'),
 };
 
 interface EngineStatusEngine {

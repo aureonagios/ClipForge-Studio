@@ -124,3 +124,23 @@ export const IconSpark = ({ size, className }: P) => (
     <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.9 2.9M15.5 15.5l2.9 2.9M18.4 5.6l-2.9 2.9M8.5 15.5l-2.9 2.9" />
   </svg>
 );
+
+export const IconGlobe = ({ size, className }: P) => (
+  <svg {...base(size)} className={className}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" />
+  </svg>
+);
+
+export const IconUser = ({ size, className }: P) => (
+  <svg {...base(size)} className={className}>
+    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+    <circle cx="12" cy="7" r="4" />
+  </svg>
+);
+
+export const IconPlus = ({ size, className }: P) => (
+  <svg {...base(size)} className={className}>
+    <path d="M5 12h14M12 5v14" />
+  </svg>
+);

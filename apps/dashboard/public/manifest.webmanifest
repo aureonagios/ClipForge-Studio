@@ -1,0 +1,53 @@
+{
+  "name": "ClipForge Studio",
+  "short_name": "ClipForge",
+  "description": "Turn one long video into a week of shorts, and publish them to your own channels.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#eceff4",
+  "theme_color": "#111823",
+  "categories": [
+    "productivity",
+    "video",
+    "social"
+  ],
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Forge clips",
+      "short_name": "Forge",
+      "url": "./?view=studio"
+    },
+    {
+      "name": "Channels",
+      "short_name": "Channels",
+      "url": "./?view=channels"
+    },
+    {
+      "name": "Publish queue",
+      "short_name": "Publish",
+      "url": "./?view=publish"
+    }
+  ]
+}

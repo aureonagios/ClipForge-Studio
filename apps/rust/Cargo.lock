@@ -204,6 +204,7 @@ dependencies = [
  "axum",
  "chrono",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

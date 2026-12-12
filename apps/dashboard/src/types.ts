@@ -162,3 +162,75 @@ export interface SystemReport {
     privateSourcesAllowed: boolean;
   };
 }
+
+// ── accounts ────────────────────────────────────────────────────────────────
+
+/** The person behind the studio. */
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  via: string;
+}
+
+/** What the studio knows about signing in. */
+export interface AuthStatus {
+  ok: boolean;
+  /** `open` — nobody has to sign in. `users` — everybody must. */
+  mode: 'open' | 'users';
+  required: boolean;
+  keyRequired: boolean;
+  signedIn: boolean;
+  user: AuthUser | null;
+  providers: Array<{ id: string; name: string; enabled: boolean }>;
+  allowSignup: boolean;
+  usersExist: boolean;
+}
+
+/** A network ClipForge can publish to. */
+export interface SocialProvider {
+  id: string;
+  name: string;
+  category: 'social' | 'email' | 'chat';
+  accountType: 'profile' | 'channel' | 'page' | 'group' | 'community' | 'blog' | 'album' | 'board' | 'number' | 'server' | 'mailbox' | 'workspace';
+  multiple: boolean;
+  needsPermission: boolean;
+  connected: number;
+  status: 'not-connected' | 'connected' | 'needs-reconnect';
+  connectUrl: string;
+  accounts: SocialAccount[];
+}
+
+/** One account of one person — a page, a profile, a mailbox. */
+export interface SocialAccount {
+  id: string;
+  owner_id: string;
+  provider: string;
+  external_id: string | null;
+  label: string;
+  account_type: 'channel' | 'mailbox';
+  email: string | null;
+  username: string | null;
+  status: 'connected' | 'pending' | 'needs-reconnect' | 'expired' | 'error';
+  connect_url: string | null;
+  created_at: string;
+  updated_at: string;
+  synced_at: string | null;
+}
+
+/** Where a publish goes when nobody says otherwise. */
+export interface SocialDefaults {
+  provider: string | null;
+  account: string | null;
+  integrationId: string | null;
+  email: string | null;
+}
+
+/** What one sync found. */
+export interface SocialSyncResult {
+  ok: boolean;
+  owner: string;
+  found: number;
+  errors: string[];
+  syncedAt: string;
+}
