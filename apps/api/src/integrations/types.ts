@@ -22,6 +22,14 @@ export interface PublishRequest {
   hashtags: string[];
   target: PublishTarget;
   publishAt?: string | null;
+  /**
+   * `short` (a vertical cut) or `long` (the full-length cut).
+   *
+   * The ClipForge workflows branch on this — `clipforge-publish.json` sends
+   * short clips to Postiz and long cuts to the team channel — so it has to
+   * travel with the payload.
+   */
+  kind?: 'short' | 'long';
 }
 
 export interface PublishResult {

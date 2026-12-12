@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node ../../scripts/generate-pwa-icons.mjs",
     "build": "vite build",
     "preview": "vite preview --port 4173",
     "typecheck": "tsc --noEmit"

@@ -110,6 +110,12 @@ export class N8nIntegration implements Integration {
         caption: req.caption,
         hashtags: req.hashtags,
         fileUrl: req.fileUrl,
+        // The workflow branches on `clip.kind`: short clips go to Postiz,
+        // long cuts go to the team channel.
+        kind: req.kind ?? null,
+        // The workflows read the provider from the clip. It is also kept at
+        // the top level, so both spellings work.
+        target: req.target,
       },
       target: req.target,
       publishAt: req.publishAt ?? null,
@@ -141,10 +147,22 @@ export class N8nIntegration implements Integration {
   async onClipReady(payload: Record<string, unknown>): Promise<void> {
     if (!config.n8n.webhookUrl) return;
     log.debug('notifying n8n workflow');
+    // The flat fields stay for custom workflows, but the clip is also nested
+    // the way `publish()` nests it, so the shipped workflows can read
+    // `$json.clip.title` no matter which path fired the webhook.
+    const clip =
+      (payload.clip as Record<string, unknown> | undefined) ??
+      ({
+        id: payload.clipId,
+        title: payload.title,
+        caption: payload.caption,
+        fileUrl: payload.fileUrl,
+        kind: payload.kind,
+      } as Record<string, unknown>);
     await fetch(config.n8n.webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ event: 'clipforge.clip.ready', ...payload }),
+      body: JSON.stringify({ event: 'clipforge.clip.ready', ...payload, clip }),
       signal: AbortSignal.timeout(config.n8n.timeoutMs),
     });
   }

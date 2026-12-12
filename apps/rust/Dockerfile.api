@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+#
+# The ClipForge API — the Rust port of the Express app in apps/api.
+# Same routes, same JSON shapes, same SQLite schema, same env vars.
+# The dashboard, the desktop shell and the Android shell cannot tell them apart.
+
+FROM rust:1-bookworm AS builder
+WORKDIR /build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends pkg-config ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY apps/rust/Cargo.toml ./Cargo.toml
+COPY apps/rust/src ./src
+RUN cargo build --release --bin clipforge-api
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip curl ca-certificates \
+    && pip3 install --no-cache-dir --break-system-packages yt-dlp \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /build/target/release/clipforge-api /usr/local/bin/clipforge-api
+WORKDIR /app
+# The API resolves its repo root at compile time; pin it to the image.
+ENV NODE_ENV=production \
+    CLIPFORGE_REPO_ROOT=/app \
+    CLIPFORGE_PORT=4318 \
+    CLIPFORGE_DATA_DIR=/app/data
+RUN mkdir -p /app/data
+VOLUME ["/app/data"]
+EXPOSE 4318
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
+    CMD curl -fsS http://127.0.0.1:4318/api/health || exit 1
+CMD ["clipforge-api"]

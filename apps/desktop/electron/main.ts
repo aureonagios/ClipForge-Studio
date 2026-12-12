@@ -62,9 +62,12 @@ async function registerDevice(): Promise<void> {
       }),
     });
     if (!res.ok) return;
-    const device = (await res.json()) as { id: string };
+    const device = (await res.json()) as { id: string; token: string };
     const timer = setInterval(() => {
-      void fetch(`${API_URL}/api/devices/${device.id}/heartbeat`, { method: 'POST' }).catch(() => {});
+      void fetch(`${API_URL}/api/devices/${device.id}/heartbeat`, {
+        method: 'POST',
+        headers: { 'X-Device-Token': device.token },
+      }).catch(() => {});
     }, 30_000);
     timer.unref();
   } catch {
