@@ -63,6 +63,7 @@ export function App() {
   const [engine, setEngine] = useState<'auto' | 'ffmpeg' | 'digiclip'>('auto');
   const [forgeError, setForgeError] = useState<string | null>(null);
   const [installable, setInstallable] = useState(installAvailable());
+  const [apiUrl, setApiUrl] = useState('');
 
   useEffect(() => onInstallChange(() => setInstallable(installAvailable())), []);
 
@@ -134,6 +135,19 @@ export function App() {
     await studio.refresh();
   }
 
+  /** Point the studio at an API — remembered for next time. */
+  async function connectApi() {
+    const url = apiUrl.trim();
+    if (!url) return;
+    try {
+      window.localStorage.setItem('clipforge.api', url);
+    } catch {
+      /* storage is blocked — the query string still works */
+    }
+    window.location.href =
+      window.location.pathname + '?api=' + encodeURIComponent(url);
+  }
+
   async function signOut() {
     try {
       await api.logout();
@@ -161,10 +175,26 @@ export function App() {
         <IconAlert size={26} />
         <h1>No ClipForge API here</h1>
         <p>{auth.error}</p>
+        <div className="splash-form">
+          <input
+            id="api-url"
+            type="text"
+            spellCheck={false}
+            placeholder="https://studio.example.com"
+            value={apiUrl}
+            onChange={(e) => setApiUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void connectApi();
+            }}
+          />
+          <button className="btn btn-primary" onClick={() => void connectApi()}>
+            Connect
+          </button>
+        </div>
         <p className="tiny muted">
-          Point the studio at an API with{' '}
-          <code>?api=https://your-api</code> in the address bar — it is
-          remembered for next time.
+          The studio and the API are two processes, like in Docker. Point it at your
+          own box — for example <code>http://127.0.0.1:4318</code>. It is remembered
+          for next time.
         </p>
       </div>
     );
