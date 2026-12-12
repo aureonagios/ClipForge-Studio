@@ -50,7 +50,16 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new Error(detail);
   }
-  return (await res.json()) as T;
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    // A static host answers an unknown path with its HTML page — which means
+    // the API is not actually there.
+    throw new Error(
+      `No ClipForge API at ${BASE || window.location.origin} — it did not answer with JSON.`,
+    );
+  }
 }
 
 export const api = {
