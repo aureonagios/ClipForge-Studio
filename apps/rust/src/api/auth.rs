@@ -260,10 +260,21 @@ pub fn claim(db: &Db, kind: &str, row_id: &str, owner_id: Option<&str>) {
 /// else is hidden. With no signed-in user -- the API-key mode -- nothing is
 /// hidden at all, which is what keeps the desktop app and the harnesses
 /// working exactly as before.
-pub fn scope_clause(kind: &str, owner: Option<&str>) -> Option<(String, Vec<String>)> {
+pub fn scope_clause(kind: &str, id_col: &str, owner: Option<&str>) -> Option<(String, Vec<String>)> {
     let owner = owner?;
+    // A correlated NOT EXISTS, never "id NOT IN (SELECT row_id FROM ...)".
+    // The IN form makes SQLite materialise every id the other people own --
+    // sixteen thousand of them on a busy studio -- on every single request,
+    // then probe that list once per candidate row. EXISTS asks the
+    // row_owners primary key one indexed question per candidate row and stops
+    // there. The id column is passed in because the row kinds ("clip",
+    // "publish", "task") are not the table names ("clips", "publish_queue",
+    // "agent_tasks").
     Some((
-        format!("id NOT IN (SELECT row_id FROM row_owners WHERE kind = '{kind}' AND owner_id != ?)"),
+        format!(
+            "NOT EXISTS (SELECT 1 FROM row_owners o \
+             WHERE o.kind = '{kind}' AND o.row_id = {id_col} AND o.owner_id <> ?)"
+        ),
         vec![owner.to_string()],
     ))
 }

@@ -460,12 +460,8 @@ pub async fn list_agent_tasks(
     State(state): State<AppState>,
     Extension(user): Extension<CurrentUser>,
 ) -> Json<Value> {
-    let tasks = super::agent::list_tasks(&state);
-    let items = match state.db.lock() {
-        Ok(db) => super::auth::visible(&db, "task", tasks, &user),
-        Err(_) => tasks,
-    };
-    Json(json!({ "items": items }))
+    let tasks = super::agent::list_tasks(&state, user.owner());
+    Json(json!({ "items": tasks }))
 }
 
 /// Give the agent a task to do on its own.
@@ -584,7 +580,7 @@ pub async fn system_report(state: &AppState) -> Value {
     });
 
     // The agent.
-    let tasks = super::agent::list_tasks(state);
+    let tasks = super::agent::list_tasks(state, None);
     let mut tasks_by_status: HashMap<String, i64> = HashMap::new();
     for task in tasks.iter() {
         let status = task
@@ -690,8 +686,13 @@ pub async fn list_devices(
     Extension(user): Extension<CurrentUser>,
 ) -> ApiResult {
     let guard = state.db.lock().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let rows = guard.all("SELECT * FROM devices ORDER BY created_at DESC", &[]);
-    let rows = super::auth::visible(&guard, "device", rows, &user);
+    let rows = match super::auth::scope_clause("device", "id", user.owner()) {
+        Some((clause, args)) => guard.all(
+            &format!("SELECT * FROM devices WHERE {clause} ORDER BY created_at DESC"),
+            &args.iter().map(|a| a as &dyn rusqlite::ToSql).collect::<Vec<_>>(),
+        ),
+        None => guard.all("SELECT * FROM devices ORDER BY created_at DESC", &[]),
+    };
     // The token is never echoed back to the browser.
     let items: Vec<Value> = rows
         .into_iter()
@@ -830,6 +831,14 @@ pub async fn list_clips(
             params.push(value.clone());
         }
     }
+    // Other people's rows are hidden **in the query**, not afterwards:
+    // filtering after the query means a LIMIT that counts rows the person may
+    // not see — their own older clips would fall off the end — and one lookup
+    // per row on the way.
+    if let Some((clause, args)) = super::auth::scope_clause("clip", "id", user.owner()) {
+        where_parts.push(clause);
+        params.extend(args);
+    }
     let sql = format!(
         "SELECT * FROM clips {} ORDER BY created_at DESC LIMIT 300",
         if where_parts.is_empty() {
@@ -842,7 +851,6 @@ pub async fn list_clips(
     let guard = state.db.lock().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
     let rows = guard.all(&sql, &refs);
-    let rows = super::auth::visible(&guard, "clip", rows, &user);
     let items: Vec<Value> = rows.iter().map(decorate_clip).collect();
     Ok(Json(json!({ "items": items })))
 }
@@ -972,8 +980,13 @@ pub async fn list_jobs(
     Extension(user): Extension<CurrentUser>,
 ) -> ApiResult {
     let guard = state.db.lock().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let rows = guard.all("SELECT * FROM jobs ORDER BY created_at DESC LIMIT 200", &[]);
-    let rows = super::auth::visible(&guard, "job", rows, &user);
+    let rows = match super::auth::scope_clause("job", "id", user.owner()) {
+        Some((clause, args)) => guard.all(
+            &format!("SELECT * FROM jobs WHERE {clause} ORDER BY created_at DESC LIMIT 200"),
+            &args.iter().map(|a| a as &dyn rusqlite::ToSql).collect::<Vec<_>>(),
+        ),
+        None => guard.all("SELECT * FROM jobs ORDER BY created_at DESC LIMIT 200", &[]),
+    };
     Ok(Json(json!({ "items": rows })))
 }
 
@@ -1123,8 +1136,13 @@ pub async fn list_sources(
     Extension(user): Extension<CurrentUser>,
 ) -> ApiResult {
     let guard = state.db.lock().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let rows = guard.all("SELECT * FROM sources ORDER BY created_at DESC", &[]);
-    let rows = super::auth::visible(&guard, "source", rows, &user);
+    let rows = match super::auth::scope_clause("source", "id", user.owner()) {
+        Some((clause, args)) => guard.all(
+            &format!("SELECT * FROM sources WHERE {clause} ORDER BY created_at DESC"),
+            &args.iter().map(|a| a as &dyn rusqlite::ToSql).collect::<Vec<_>>(),
+        ),
+        None => guard.all("SELECT * FROM sources ORDER BY created_at DESC", &[]),
+    };
     Ok(Json(json!({ "items": rows })))
 }
 
@@ -1344,8 +1362,13 @@ pub async fn list_publish_queue(
     Extension(user): Extension<CurrentUser>,
 ) -> ApiResult {
     let guard = state.db.lock().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let rows = guard.all("SELECT * FROM publish_queue ORDER BY created_at DESC LIMIT 300", &[]);
-    let rows = super::auth::visible(&guard, "publish", rows, &user);
+    let rows = match super::auth::scope_clause("publish", "id", user.owner()) {
+        Some((clause, args)) => guard.all(
+            &format!("SELECT * FROM publish_queue WHERE {clause} ORDER BY created_at DESC LIMIT 300"),
+            &args.iter().map(|a| a as &dyn rusqlite::ToSql).collect::<Vec<_>>(),
+        ),
+        None => guard.all("SELECT * FROM publish_queue ORDER BY created_at DESC LIMIT 300", &[]),
+    };
     Ok(Json(json!({ "items": rows })))
 }
 

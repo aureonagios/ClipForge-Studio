@@ -37,6 +37,7 @@
     "api:agent": "node scripts/verify-agent.mjs",
     "api:auth": "node scripts/verify-auth.mjs",
     "api:social": "node scripts/verify-social.mjs",
+    "api:ownership": "node --disable-warning=ExperimentalWarning scripts/verify-ownership.mjs",
     "api:security": "node scripts/verify-security.mjs",
     "icons:pwa": "node scripts/generate-pwa-icons.mjs",
     "icons:android": "node scripts/generate-android-icons.mjs"

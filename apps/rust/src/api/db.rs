@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_source ON jobs(source_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC, id);
+CREATE INDEX IF NOT EXISTS idx_sources_created ON sources(created_at DESC, id);
 
 CREATE TABLE IF NOT EXISTS clips (
   id            TEXT PRIMARY KEY,
@@ -69,6 +71,7 @@ CREATE TABLE IF NOT EXISTS clips (
 );
 CREATE INDEX IF NOT EXISTS idx_clips_job ON clips(job_id);
 CREATE INDEX IF NOT EXISTS idx_clips_source ON clips(source_id);
+CREATE INDEX IF NOT EXISTS idx_clips_created ON clips(created_at DESC, id);
 
 CREATE TABLE IF NOT EXISTS publish_queue (
   id              TEXT PRIMARY KEY,
@@ -87,6 +90,7 @@ CREATE TABLE IF NOT EXISTS publish_queue (
   updated_at      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pq_status ON publish_queue(status);
+CREATE INDEX IF NOT EXISTS idx_pq_created ON publish_queue(created_at DESC, id);
 
 CREATE TABLE IF NOT EXISTS integrations (
   name          TEXT PRIMARY KEY,
@@ -129,6 +133,7 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
   updated_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON agent_tasks(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_created ON agent_tasks(created_at DESC, id);
 "#;
 
 /// The database handle. `rusqlite::Connection` is not `Sync`, so the API

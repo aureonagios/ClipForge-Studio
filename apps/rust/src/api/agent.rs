@@ -518,15 +518,26 @@ pub fn get_task(state: &AppState, id: &str) -> Result<Value, String> {
 }
 
 /// Every task.
-pub fn list_tasks(state: &AppState) -> Vec<Value> {
+pub fn list_tasks(state: &AppState, owner: Option<&str>) -> Vec<Value> {
     let guard = match state.db.lock() {
         Ok(g) => g,
         Err(_) => return Vec::new(),
     };
-    guard.all(
-        "SELECT id, title, prompt, status, schedule, parent_id, result, error, attempts, next_run_at, created_at, updated_at FROM agent_tasks ORDER BY created_at DESC LIMIT 100",
-        &[],
-    )
+    // Other people's tasks are hidden in the query, so the LIMIT counts the
+    // rows this person may actually see.
+    let columns = "id, title, prompt, status, schedule, parent_id, result, error, attempts, next_run_at, created_at, updated_at";
+    match super::auth::scope_clause("task", "id", owner) {
+        Some((clause, args)) => guard.all(
+            &format!(
+                "SELECT {columns} FROM agent_tasks WHERE {clause} ORDER BY created_at DESC LIMIT 100"
+            ),
+            &args.iter().map(|a| a as &dyn rusqlite::ToSql).collect::<Vec<_>>(),
+        ),
+        None => guard.all(
+            &format!("SELECT {columns} FROM agent_tasks ORDER BY created_at DESC LIMIT 100"),
+            &[],
+        ),
+    }
 }
 
 /// The tasks that are due.

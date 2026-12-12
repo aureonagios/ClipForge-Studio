@@ -330,6 +330,14 @@ async fn run_job_inner(env: &RunEnv, job_id: &str) -> Result<(), String> {
                     &now_iso(),
                 ],
             );
+            // The clip belongs to whoever asked for the job. Without this the
+            // clip stays unowned, and an unowned row is shared -- so every
+            // person in the studio would see every clip.
+            // The clip belongs to whoever asked for the job. Without this the
+            // clip stays unowned, and an unowned row is shared -- so every
+            // person in the studio would see every clip.
+            let owner = super::auth::owner_of(&guard, "job", job_id);
+            super::auth::claim(&guard, "clip", &clip_id, owner.as_deref());
         }
 
         done += 1;
@@ -352,6 +360,7 @@ async fn run_job_inner(env: &RunEnv, job_id: &str) -> Result<(), String> {
         };
         render::render_long(&file_path, &out_file.to_string_lossy(), &chapter_opts).await?;
         let (_title, caption, hashtags) = build_copy(&moments[0], &source_title, 0);
+        let clip_id = new_id("clip");
         {
             let guard = env.db.lock().map_err(|e| e.to_string())?;
             guard.execute(
@@ -359,7 +368,7 @@ async fn run_job_inner(env: &RunEnv, job_id: &str) -> Result<(), String> {
                    score, hook, title, caption, hashtags, file_path, engine, meta, created_at)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)"#,
                 &[
-                    &new_id("clip"),
+                    &clip_id,
                     &job_id.to_string(),
                     &source_id,
                     &"long",
@@ -378,6 +387,8 @@ async fn run_job_inner(env: &RunEnv, job_id: &str) -> Result<(), String> {
                     &now_iso(),
                 ],
             );
+            let owner = super::auth::owner_of(&guard, "job", job_id);
+            super::auth::claim(&guard, "clip", &clip_id, owner.as_deref());
         }
         done += 1;
         let progress = 0.3 + 0.6 * (done as f64 / total_units.max(1) as f64);
