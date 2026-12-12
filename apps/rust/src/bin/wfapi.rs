@@ -27,6 +27,8 @@ struct AppState {
     store: Arc<Mutex<Store>>,
     engine: Engine,
     api_key: Option<String>,
+    /// When set, `/webhook/<path>` only answers callers that present it.
+    webhook_secret: Option<String>,
 }
 
 type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
@@ -54,6 +56,35 @@ async fn require_api_key(
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({ "error": "invalid api key" })),
+            )
+                .into_response();
+        }
+    }
+    next.run(request).await
+}
+
+/// Reject webhook calls that do not carry the shared secret.
+///
+/// n8n leaves production webhooks public, and so do we by default — a
+/// workflow you published on purpose has to stay reachable. But ClipForge's
+/// own clip-ready webhook only ever needs to be reachable by ClipForge, so
+/// when `CLIPFORGE_WF_WEBHOOK_SECRET` is set the header has to match. The
+/// secret is compared in constant time.
+async fn require_webhook_secret(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    if let Some(expected) = state.webhook_secret.as_ref() {
+        let provided = headers
+            .get("X-Clipforge-Webhook-Secret")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        if !clipforge_wf::api::security::secrets_match(provided, expected) {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "invalid webhook secret" })),
             )
                 .into_response();
         }
@@ -100,6 +131,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         api_key: std::env::var("CLIPFORGE_WF_API_KEY")
             .ok()
             .filter(|v| !v.is_empty()),
+        webhook_secret: std::env::var("CLIPFORGE_WF_WEBHOOK_SECRET")
+            .ok()
+            .filter(|v| !v.is_empty()),
     };
 
     seed_workflows(&state);
@@ -120,11 +154,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/v1/forms/:form_id/submit", post(submit_form))
         .layer(middleware::from_fn_with_state(state.clone(), require_api_key));
 
-    let public = Router::new()
-        .route("/healthz", get(healthz))
-        .route("/webhook/:path", post(webhook_post).get(webhook_get));
+    let public = Router::new().route("/healthz", get(healthz));
 
-    let app = api.merge(public).with_state(state);
+    // The webhook keeps n8n's public semantics unless a secret is configured.
+    let webhook = Router::new()
+        .route("/webhook/:path", post(webhook_post).get(webhook_get))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_webhook_secret,
+        ));
+
+    let app = api.merge(public).merge(webhook).with_state(state);
 
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;

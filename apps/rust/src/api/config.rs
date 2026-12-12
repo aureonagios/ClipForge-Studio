@@ -109,6 +109,20 @@ pub struct SchedulerConfig {
     pub batch: usize,
 }
 
+/// The security settings.
+///
+/// The API key is optional so the TypeScript API and the Rust API stay
+/// interchangeable; the moment it is set, every ~/api~ route needs it.
+#[derive(Debug, Clone)]
+pub struct SecurityConfig {
+    pub api_key: String,
+    pub rate_limit_per_minute: u32,
+    pub allow_private_sources: bool,
+    /// Sent to the workflow engine's webhook, so a public webhook is still
+    /// only reachable by ClipForge itself.
+    pub webhook_secret: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct LlmConfig {
     pub base_url: String,
@@ -130,6 +144,7 @@ pub struct Config {
     pub n8n: N8nConfig,
     pub llm: LlmConfig,
     pub scheduler: SchedulerConfig,
+    pub security: SecurityConfig,
 }
 
 impl Config {
@@ -204,6 +219,12 @@ impl Config {
                 base_url: env_str("CLIPFORGE_LLM_BASE_URL", "https://api.openai.com/v1"),
                 api_key: env_str("CLIPFORGE_LLM_API_KEY", ""),
                 model: env_str("CLIPFORGE_LLM_MODEL", "gpt-4o-mini"),
+            },
+            security: SecurityConfig {
+                api_key: env_str("CLIPFORGE_API_KEY", ""),
+                rate_limit_per_minute: env_num("CLIPFORGE_RATE_LIMIT_PER_MINUTE", 600.0).max(0.0) as u32,
+                allow_private_sources: env_str("CLIPFORGE_ALLOW_PRIVATE_SOURCES", "false") == "true",
+                webhook_secret: env_str("CLIPFORGE_WEBHOOK_SECRET", ""),
             },
             scheduler: SchedulerConfig {
                 enabled: env_str("CLIPFORGE_SCHEDULER_ENABLED", "true") != "false",

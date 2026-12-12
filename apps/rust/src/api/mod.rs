@@ -15,5 +15,8 @@ pub mod logger;
 pub mod orchestrator;
 pub mod pipeline;
 pub mod queue;
+pub mod agent;
+pub mod llm;
 pub mod routes;
 pub mod scheduler;
+pub mod security;

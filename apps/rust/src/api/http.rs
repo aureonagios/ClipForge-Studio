@@ -16,6 +16,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use super::config::config;
 use super::routes::{self, AppState};
+use super::security;
 
 /// True when the Origin header points at the same host:port we serve on.
 fn same_host(origin: &str, host: Option<&str>) -> bool {
@@ -44,6 +45,15 @@ async fn cors(request: Request, next: Next) -> Response {
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
     let is_options = request.method() == Method::OPTIONS;
+    // What the browser says it is about to send. It is echoed back, so a new
+    // request header never has to be taught to the server — without this, a
+    // cross-origin dashboard cannot send the API key at all, because the
+    // preflight would not allow it.
+    let requested_headers = request
+        .headers()
+        .get("access-control-request-headers")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
 
     let mut response = if is_options {
         StatusCode::NO_CONTENT.into_response()
@@ -70,7 +80,14 @@ async fn cors(request: Request, next: Next) -> Response {
             );
             headers.insert(
                 ACCESS_CONTROL_ALLOW_HEADERS,
-                HeaderValue::from_static("Content-Type, Authorization"),
+                requested_headers
+                    .as_deref()
+                    .and_then(|h| HeaderValue::from_str(h).ok())
+                    .unwrap_or_else(|| {
+                        HeaderValue::from_static(
+                            "Content-Type, Authorization, X-Clipforge-Key, X-Device-Token",
+                        )
+                    }),
             );
             headers.insert(
                 ACCESS_CONTROL_ALLOW_METHODS,
@@ -95,8 +112,12 @@ pub fn client() -> reqwest::Client {
 pub fn create_app(state: AppState) -> Router {
     let cfg = config();
 
-    let mut app = Router::new()
+    // The API half — every route here is behind the security guard.
+    let api = Router::new()
         .route("/api/health", get(routes::health))
+        .route("/api/auth/status", get(routes::auth_status))
+        .route("/api/auth/login", post(routes::auth_login))
+        .route("/api/auth/logout", post(routes::auth_logout))
         .route("/api/status", get(routes::status))
         .route(
             "/api/devices",
@@ -131,10 +152,22 @@ pub fn create_app(state: AppState) -> Router {
         .route(
             "/api/integrations/n8n/workflows",
             get(routes::list_n8n_workflows),
-        );
+        )
+        // The agent, and the whole system in one view.
+        .route("/api/chat", post(routes::chat))
+        .route(
+            "/api/agent/tasks",
+            get(routes::list_agent_tasks).post(routes::create_agent_task),
+        )
+        .route("/api/agent/tasks/:id/run", post(routes::run_agent_task))
+        .route("/api/system", get(routes::system))
+        // The guard runs only on the API routes: the dashboard and the media
+        // files stay reachable, because a <video> tag cannot carry a header.
+        .layer(axum::middleware::from_fn_with_state(state.clone(), security::guard));
 
     // Rendered media.
     let media_dir = cfg.paths.media.clone();
+    let mut app = api.merge(Router::new());
     app = app.nest_service("/media", ServeDir::new(&media_dir));
 
     // Serve the built dashboard from the same origin when it exists — this is

@@ -111,6 +111,24 @@ CREATE TABLE IF NOT EXISTS settings (
   value         TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 );
+
+-- The agent's own table: the tasks it is running, and the ones it will run
+-- again later. The TypeScript API has no agent, so it never touches this.
+CREATE TABLE IF NOT EXISTS agent_tasks (
+  id            TEXT PRIMARY KEY,
+  title         TEXT NOT NULL DEFAULT '',
+  prompt        TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL DEFAULT 'queued',
+  schedule      TEXT,
+  parent_id     TEXT,
+  result        TEXT,
+  error         TEXT,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  next_run_at   TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON agent_tasks(status);
 "#;
 
 /// The database handle. `rusqlite::Connection` is not `Sync`, so the API

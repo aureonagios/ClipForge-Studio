@@ -22,6 +22,7 @@ use super::ids::{new_id, new_token, now_iso};
 use super::integrations::{N8nIntegration, PostizIntegration, PublishRequest, PublishTarget};
 use super::logger;
 use super::orchestrator::{publish_request, run_job, RunEnv};
+use super::security::RateLimiter;
 use super::pipeline::ingest;
 use super::queue::JobQueue;
 
@@ -31,6 +32,8 @@ pub struct AppState {
     pub queue: Arc<JobQueue>,
     pub http: reqwest::Client,
     pub started_at: Instant,
+    /// The per-client rate limiter the security middleware uses.
+    pub limiter: Arc<RateLimiter>,
 }
 
 pub type ApiResult = Result<Json<Value>, (StatusCode, Json<Value>)>;
@@ -53,6 +56,259 @@ fn invalid_body(field: &str, message: &str) -> Response {
 // ─────────────────────────────────────────────────────────────────────────────
 // health
 // ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// auth
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Whether this API needs a key, and whether the one presented is good.
+///
+/// Open, so a dashboard can find out whether it has to ask for a key.
+pub async fn auth_status() -> Json<Value> {
+    let cfg = config();
+    Json(json!({
+        "required": !cfg.security.api_key.is_empty(),
+        "ok": true,
+    }))
+}
+
+/// Exchange a key for a session cookie.
+///
+/// The dashboard keeps the key in localStorage and logs in once; after that
+/// every request — including the ones a ~<video src~> makes, which cannot
+/// carry a header — is authenticated by the cookie.
+pub async fn auth_login(Json(body): Json<Value>) -> Response {
+    let cfg = config();
+    if cfg.security.api_key.is_empty() {
+        return (StatusCode::OK, Json(json!({ "ok": true, "required": false }))).into_response();
+    }
+    let key = body.get("key").and_then(|v| v.as_str()).unwrap_or("");
+    if !super::security::secrets_match(key, &cfg.security.api_key) {
+        return err(StatusCode::UNAUTHORIZED, "that key is not valid").into_response();
+    }
+    let mut response = (StatusCode::OK, Json(json!({ "ok": true, "required": true }))).into_response();
+    let secure = std::env::var("CLIPFORGE_PUBLIC_URL")
+        .map(|u| u.starts_with("https://"))
+        .unwrap_or(false);
+    let cookie = format!(
+        "{}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000{}",
+        super::security::KEY_COOKIE,
+        key,
+        if secure { "; Secure" } else { "" }
+    );
+    if let Ok(value) = axum::http::HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert("set-cookie", value);
+    }
+    response
+}
+
+/// Forget the session cookie.
+pub async fn auth_logout() -> Response {
+    let mut response = (StatusCode::OK, Json(json!({ "ok": true }))).into_response();
+    let cookie = format!(
+        "{}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+        super::security::KEY_COOKIE
+    );
+    if let Ok(value) = axum::http::HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert("set-cookie", value);
+    }
+    response
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// the agent, and the whole system in one view
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Talk to the agent.
+///
+/// The conversation is the history; the agent looks at the real studio through
+/// its tools, does the work, and answers.
+pub async fn chat(State(state): State<AppState>, Json(body): Json<Value>) -> Response {
+    let messages: Vec<Value> = body
+        .get("messages")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if messages.is_empty() {
+        return invalid_body("messages", "Required").into_response();
+    }
+    let rounds = body
+        .get("rounds")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(8)
+        .clamp(1, 24) as usize;
+
+    match super::agent::run(&state, messages, rounds).await {
+        Ok(result) => Json(result).into_response(),
+        Err(e) => err(StatusCode::BAD_GATEWAY, e).into_response(),
+    }
+}
+
+/// The agent's tasks — what it is running, and what it will run again.
+pub async fn list_agent_tasks(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({ "items": super::agent::list_tasks(&state) }))
+}
+
+/// Give the agent a task to do on its own.
+///
+/// With a `schedule` (in seconds) the task repeats; without one it runs once.
+pub async fn create_agent_task(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Response {
+    let prompt = body.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if prompt.is_empty() {
+        return invalid_body("prompt", "Required").into_response();
+    }
+    let title = body
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let title = if title.is_empty() {
+        prompt.chars().take(60).collect::<String>()
+    } else {
+        title
+    };
+    let schedule = body
+        .get("schedule")
+        .and_then(|v| v.as_u64())
+        .filter(|s| *s > 0);
+    match super::agent::create_task(&state, &title, &prompt, schedule, None) {
+        Ok(task) => (StatusCode::ACCEPTED, Json(task)).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+/// Run a task right now.
+pub async fn run_agent_task(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let task = match super::agent::get_task(&state, &id) {
+        Ok(t) => t,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    if task.is_null() {
+        return err(StatusCode::NOT_FOUND, "task not found").into_response();
+    }
+    let state2 = state.clone();
+    let for_run = task.clone();
+    tokio::spawn(async move {
+        super::agent::run_task(&state2, &for_run).await;
+    });
+    (StatusCode::ACCEPTED, Json(task)).into_response()
+}
+
+/// Everything, in one place.
+///
+/// The dashboard shows this as the System view: the API, the database, the
+/// render engines, the workflow engine, Postiz, the publish scheduler and the
+/// agent — each one, and whether it is healthy right now.
+/// The whole-system report — the payload `GET /api/system` returns.
+///
+/// It lives in its own function so the studio agent can ask for it through a
+/// tool without going back out over HTTP.
+pub async fn system_report(state: &AppState) -> Value {
+    let cfg = config();
+
+    let (jobs_by_status, clips, sources, queue_rows, devices) = {
+        let guard = match state.db.lock() {
+            Ok(g) => g,
+            Err(e) => return json!({ "ok": false, "error": e.to_string() }),
+        };
+        (
+            guard.all("SELECT status, COUNT(*) as n FROM jobs GROUP BY status", &[]),
+            guard
+                .get("SELECT COUNT(*) as n FROM clips", &[])
+                .and_then(|v| v.get("n").and_then(|n| n.as_i64()))
+                .unwrap_or(0),
+            guard
+                .get("SELECT COUNT(*) as n FROM sources", &[])
+                .and_then(|v| v.get("n").and_then(|n| n.as_i64()))
+                .unwrap_or(0),
+            guard.all(
+                "SELECT status, COUNT(*) as n FROM publish_queue GROUP BY status",
+                &[],
+            ),
+            guard
+                .get("SELECT COUNT(*) as n FROM devices", &[])
+                .and_then(|v| v.get("n").and_then(|n| n.as_i64()))
+                .unwrap_or(0),
+        )
+    };
+
+    // The render engines.
+    let engines = engines::list_engines().await;
+
+    // The workflow engine, over the same /api/v1 contract n8n uses.
+    let n8n_status = N8nIntegration::check(&state.http).await;
+    let workflows = N8nIntegration::list_workflows(&state.http)
+        .await
+        .unwrap_or_default();
+
+    // Postiz.
+    let postiz_status = PostizIntegration::check(&state.http).await;
+
+    // The publish scheduler.
+    let scheduler = json!({
+        "enabled": cfg.scheduler.enabled,
+        "intervalMs": cfg.scheduler.interval_ms,
+        "maxAttempts": cfg.scheduler.max_attempts,
+        "queue": queue_rows,
+    });
+
+    // The agent.
+    let tasks = super::agent::list_tasks(state);
+    let mut tasks_by_status: HashMap<String, i64> = HashMap::new();
+    for task in tasks.iter() {
+        let status = task
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown")
+            .to_string();
+        *tasks_by_status.entry(status).or_insert(0) += 1;
+    }
+    let agent = json!({
+        "llm": super::llm::describe(),
+        "tasks": tasks_by_status,
+        "tools": super::agent::tool_definitions().len(),
+    });
+
+    json!({
+        "ok": true,
+        "service": "clipforge-studio",
+        "version": "1.0.0",
+        "uptimeSec": state.started_at.elapsed().as_secs(),
+        "database": {
+            "clips": clips,
+            "sources": sources,
+            "devices": devices,
+            "jobs": jobs_by_status,
+        },
+        "queue": state.queue.stats(),
+        "engines": engines,
+        "workflowEngine": {
+            "status": n8n_status.get("status").cloned().unwrap_or(Value::Null),
+            "detail": n8n_status.get("detail").cloned().unwrap_or(Value::Null),
+            "workflows": workflows.len(),
+        },
+        "postiz": {
+            "status": postiz_status.get("status").cloned().unwrap_or(Value::Null),
+            "detail": postiz_status.get("detail").cloned().unwrap_or(Value::Null),
+        },
+        "scheduler": scheduler,
+        "agent": agent,
+        "security": {
+            "keyRequired": !cfg.security.api_key.is_empty(),
+            "rateLimitPerMinute": cfg.security.rate_limit_per_minute,
+            "privateSourcesAllowed": cfg.security.allow_private_sources,
+        },
+    })
+}
+
+/// `GET /api/system` — the same payload the agent's `system_report` tool gets.
+pub async fn system(State(state): State<AppState>) -> Response {
+    Json(system_report(&state).await).into_response()
+}
 
 pub async fn health(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
@@ -152,18 +408,28 @@ pub async fn register_device(State(state): State<AppState>, Json(body): Json<Val
 pub async fn device_heartbeat(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
-    let exists = {
+    // The device has to prove it is the device that registered — with the
+    // token it was handed when it registered.
+    let token = headers
+        .get("x-device-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let known = {
         let guard = match state.db.lock() {
             Ok(g) => g,
             Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         };
         guard
-            .get("SELECT id FROM devices WHERE id = ?1", &[&id])
+            .get(
+                "SELECT id FROM devices WHERE id = ?1 AND token = ?2",
+                &[&id.to_string(), &token.to_string()],
+            )
             .is_some()
     };
-    if !exists {
-        return err(StatusCode::NOT_FOUND, "device not found").into_response();
+    if !known {
+        return err(StatusCode::UNAUTHORIZED, "unknown device or bad token").into_response();
     }
     {
         let guard = match state.db.lock() {
@@ -527,6 +793,15 @@ pub async fn create_source(
     let url = body.get("url").and_then(|v| v.as_str()).unwrap_or("");
     if url.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
         return invalid_body("url", "Invalid url").into_response();
+    }
+    // The server is about to fetch this URL. A URL that points at a private,
+    // loopback or cloud-metadata address is an SSRF attempt.
+    if !super::security::url_is_fetchable(&url).await {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "that URL points at a private or local address — refusing to fetch it",
+        )
+        .into_response();
     }
 
     let id = new_id("src");

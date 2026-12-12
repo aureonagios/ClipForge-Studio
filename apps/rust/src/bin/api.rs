@@ -10,6 +10,7 @@ use clipforge_wf::api::logger;
 use clipforge_wf::api::queue::JobQueue;
 use clipforge_wf::api::routes::AppState;
 use clipforge_wf::api::scheduler;
+use clipforge_wf::api::security::RateLimiter;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -27,16 +28,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let db = Arc::new(Mutex::new(Db::open()?));
     let queue = JobQueue::new(cfg.concurrency);
+    let limiter = Arc::new(RateLimiter::new(
+        cfg.security.rate_limit_per_minute,
+        std::time::Duration::from_secs(60),
+    ));
     let state = AppState {
         db,
         queue,
         http: client(),
         started_at: Instant::now(),
+        limiter,
     };
     let app = create_app(state.clone());
 
     // The publishing scheduler — the backend behind a scheduled post.
-    scheduler::spawn(state);
+    scheduler::spawn(state.clone());
+
+    // The agent's own runner — it picks up the tasks that are due.
+    clipforge_wf::api::agent::spawn_task_runner(state);
 
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -49,9 +58,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &format!("data directory: {}", cfg.paths.data.display()),
     );
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     Ok(())
 }
 

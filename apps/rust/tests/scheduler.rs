@@ -8,6 +8,7 @@ use clipforge_wf::api::http::client;
 use clipforge_wf::api::queue::JobQueue;
 use clipforge_wf::api::routes::AppState;
 use clipforge_wf::api::scheduler;
+use clipforge_wf::api::security::RateLimiter;
 
 fn ms(ts: &str) -> i64 {
     scheduler::parse_iso_ms(ts).expect("the timestamp should parse")
@@ -118,6 +119,9 @@ async fn a_due_row_is_claimed_exactly_once() {
         queue: JobQueue::new(1),
         http: client(),
         started_at: Instant::now(),
+        // The scheduler never goes near the rate limiter, but AppState carries
+        // it, so the test has to fill it in. 0 means "no limit".
+        limiter: Arc::new(RateLimiter::new(0, std::time::Duration::from_secs(60))),
     };
 
     let now = scheduler::now_ms();

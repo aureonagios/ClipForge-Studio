@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../api/client.ts';
+import { ApiError, api } from '../api/client.ts';
 import type { Clip, IntegrationStatus, Job, PublishEntry, Source, StatusResponse } from '../types.ts';
 
 export interface StudioState {
@@ -10,6 +10,8 @@ export interface StudioState {
   queue: PublishEntry[];
   integrations: IntegrationStatus[];
   error: string | null;
+  /** HTTP status of the last error, so the shell can send the user to the lock. */
+  errorStatus: number | null;
   loading: boolean;
   refresh: () => Promise<void>;
   busy: string | null;
@@ -29,6 +31,7 @@ export function useStudio(pollMs = 2000): StudioState {
   const [queue, setQueue] = useState<PublishEntry[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationStatus[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const alive = useRef(true);
@@ -51,9 +54,11 @@ export function useStudio(pollMs = 2000): StudioState {
       setQueue(qu.items);
       setIntegrations(it.integrations);
       setError(null);
+      setErrorStatus(null);
     } catch (err) {
       if (!alive.current) return;
       setError((err as Error).message);
+      setErrorStatus(err instanceof ApiError ? err.status : null);
     } finally {
       if (alive.current) setLoading(false);
     }
@@ -69,5 +74,18 @@ export function useStudio(pollMs = 2000): StudioState {
     };
   }, [refresh, pollMs]);
 
-  return { status, sources, jobs, clips, queue, integrations, error, loading, refresh, busy, setBusy };
+  return {
+    status,
+    sources,
+    jobs,
+    clips,
+    queue,
+    integrations,
+    error,
+    errorStatus,
+    loading,
+    refresh,
+    busy,
+    setBusy,
+  };
 }

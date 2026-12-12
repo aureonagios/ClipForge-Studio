@@ -43,7 +43,17 @@ export function createApp() {
       if (allowed) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Access-Control-Allow-Credentials', 'true');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+        // Echo back whatever the browser is about to send, so a cross-origin
+        // dashboard can carry the API key. Without this the preflight would
+        // reject `X-Clipforge-Key` and the studio could never talk to an API
+        // on another origin.
+        const requested = req.headers['access-control-request-headers'];
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          typeof requested === 'string' && requested.length > 0
+            ? requested
+            : 'Content-Type, Authorization, X-Clipforge-Key, X-Device-Token',
+        );
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
         res.setHeader('Vary', 'Origin');
       }

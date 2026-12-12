@@ -1,10 +1,14 @@
 import type {
+  AgentTask,
+  ChatAnswer,
+  ChatMessage,
   Clip,
   IntegrationStatus,
   Job,
   PublishEntry,
   Source,
   StatusResponse,
+  SystemReport,
 } from '../types.ts';
 
 /**
@@ -32,14 +36,55 @@ function resolveBase(): string {
 
 const BASE = resolveBase();
 
+/** The API key, when the server wants one. */
+const KEY_STORE = 'clipforge.key';
+let API_KEY = readKey();
+
+function readKey(): string {
+  try {
+    return window.localStorage.getItem(KEY_STORE) || '';
+  } catch {
+    return '';
+  }
+}
+
+/** Remember (or forget) the API key. */
+export function setApiKey(key: string): void {
+  API_KEY = key.trim();
+  try {
+    if (API_KEY) window.localStorage.setItem(KEY_STORE, API_KEY);
+    else window.localStorage.removeItem(KEY_STORE);
+  } catch {
+    /* storage is blocked — the session cookie still carries the key */
+  }
+}
+
+export function hasApiKey(): boolean {
+  return API_KEY.length > 0;
+}
+
+/** An error that knows its HTTP status — 401 means "ask for the key". */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {
+    ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
+    ...((init?.headers as Record<string, string>) ?? {}),
+  };
+  if (API_KEY) headers['X-Clipforge-Key'] = API_KEY;
   const res = await fetch(`${BASE}${path}`, {
     ...init,
-    headers: {
-      ...(init?.body && !(init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.headers ?? {}),
-    },
+    headers,
   });
+  if (res.status === 401) {
+    throw new ApiError('this API needs a key', 401);
+  }
   if (!res.ok) {
     let detail = `${res.status} ${res.statusText}`;
     try {
@@ -48,7 +93,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* keep status text */
     }
-    throw new Error(detail);
+    throw new ApiError(detail, res.status);
   }
   const text = await res.text();
   try {
@@ -123,6 +168,24 @@ export const api = {
     publishAt?: string;
   }) => req<PublishEntry>('/api/publish/queue', { method: 'POST', body: JSON.stringify(payload) }),
   retryPublish: (id: string) => req<PublishEntry>(`/api/publish/queue/${id}/retry`, { method: 'POST' }),
+
+  // ── the lock ────────────────────────────────────────────────────────────
+  authStatus: () => req<{ required: boolean; ok: boolean }>('/api/auth/status'),
+  login: (key: string) =>
+    req<{ ok: boolean; required: boolean }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ key }),
+    }),
+  logout: () => req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  // ── the agent ───────────────────────────────────────────────────────────
+  system: () => req<SystemReport>('/api/system'),
+  chat: (messages: ChatMessage[]) =>
+    req<ChatAnswer>('/api/chat', { method: 'POST', body: JSON.stringify({ messages }) }),
+  agentTasks: () => req<{ items: AgentTask[] }>('/api/agent/tasks'),
+  createAgentTask: (payload: { title?: string; prompt: string; schedule?: number }) =>
+    req<AgentTask>('/api/agent/tasks', { method: 'POST', body: JSON.stringify(payload) }),
+  runAgentTask: (id: string) => req<AgentTask>(`/api/agent/tasks/${id}/run`, { method: 'POST' }),
 };
 
 interface EngineStatusEngine {

@@ -344,3 +344,53 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .rail-foot { display: none; }
   .main { padding: 20px 16px 50px; }
 }
+
+/* ---------- the lock ---------- */
+.lock {
+  min-height: 100vh; display: grid; place-items: center; padding: 24px;
+  background: var(--bg);
+}
+.lock-card {
+  width: min(420px, 100%); background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r-lg); padding: 30px 28px; box-shadow: var(--shadow);
+}
+.lock-mark { color: var(--signal); margin-bottom: 10px; }
+.lock-card h1 { font-size: 24px; margin: 0 0 6px; }
+.lock-card p { color: var(--muted); font-size: 13.5px; margin-bottom: 18px; }
+
+/* ---------- chat ---------- */
+.chat-log {
+  display: flex; flex-direction: column; gap: 12px; max-height: 46vh; overflow-y: auto;
+  margin-bottom: 14px; padding-right: 4px;
+}
+.chat-msg { border-radius: var(--r-sm); padding: 10px 13px; background: var(--panel-2); }
+.chat-msg.user { background: color-mix(in srgb, var(--signal) 9%, var(--panel)); }
+.chat-msg p { margin: 2px 0 0; font-size: 13.8px; white-space: pre-wrap; }
+.chat-role {
+  font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--muted);
+}
+.chat-steps { border-top: 1px solid var(--line-2); padding-top: 12px; margin-bottom: 12px; }
+.chat-step { display: flex; gap: 10px; align-items: baseline; font-size: 12.5px; padding: 3px 0; }
+.chat-step code { font-size: 11.5px; color: var(--signal); }
+
+/* ---------- tasks ---------- */
+.tasks { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.task {
+  border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px 13px;
+  display: flex; flex-direction: column; gap: 6px; background: var(--panel-2);
+}
+.task-result { font-size: 12.5px; color: var(--ink-2); white-space: pre-wrap; }
+.chip.queued { background: var(--panel); color: var(--muted); }
+.chip.running { background: color-mix(in srgb, var(--signal) 14%, var(--panel)); color: var(--signal); }
+.chip.done { background: color-mix(in srgb, #2f7d5d 16%, var(--panel)); color: #2f7d5d; }
+.chip.failed { background: color-mix(in srgb, #b0554f 16%, var(--panel)); color: #b0554f; }
+
+/* ---------- system ---------- */
+.part {
+  border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px 13px;
+  display: flex; flex-direction: column; gap: 5px; background: var(--panel-2);
+}
+.part .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.part.ok .dot { background: #2f7d5d; }
+.part.bad .dot { background: var(--signal); }

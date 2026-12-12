@@ -1,15 +1,20 @@
-import { useMemo, useState } from 'react';
-import { api } from './api/client.ts';
+import { useEffect, useMemo, useState } from 'react';
+import { api, hasApiKey } from './api/client.ts';
+import { ChatPanel } from './components/ChatPanel.tsx';
 import { ClipGrid } from './components/ClipGrid.tsx';
 import { IntegrationsPanel } from './components/IntegrationsPanel.tsx';
 import { JobRail } from './components/JobRail.tsx';
+import { LockScreen } from './components/LockScreen.tsx';
 import { PublishPanel } from './components/PublishPanel.tsx';
 import { SourcePanel } from './components/SourcePanel.tsx';
+import { SystemPanel } from './components/SystemPanel.tsx';
 import {
   IconAlert,
+  IconChat,
   IconFilm,
   IconLink,
   IconPlug,
+  IconPulse,
   IconRefresh,
   IconScissors,
   IconSend,
@@ -17,12 +22,14 @@ import {
 } from './components/Icons.tsx';
 import { useStudio } from './state/useStudio.ts';
 
-type View = 'studio' | 'sources' | 'publish' | 'integrations';
+type View = 'studio' | 'sources' | 'publish' | 'chat' | 'system' | 'integrations';
 
 const VIEWS: Array<{ id: View; label: string; icon: typeof IconScissors }> = [
   { id: 'studio', label: 'Studio', icon: IconScissors },
   { id: 'sources', label: 'Sources', icon: IconLink },
   { id: 'publish', label: 'Publish', icon: IconSend },
+  { id: 'chat', label: 'Chat', icon: IconChat },
+  { id: 'system', label: 'System', icon: IconPulse },
   { id: 'integrations', label: 'Integrations', icon: IconPlug },
 ];
 
@@ -36,6 +43,18 @@ export function App() {
   const [headline, setHeadline] = useState('');
   const [engine, setEngine] = useState<'auto' | 'ffmpeg' | 'digiclip'>('auto');
   const [forgeError, setForgeError] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
+
+  // Does this API want a key? If it does and we have not got one, the
+  // studio stays behind the lock.
+  useEffect(() => {
+    void api
+      .authStatus()
+      .then((s) => setLocked(s.required && !hasApiKey()))
+      .catch(() => setLocked(false));
+  }, []);
+
+  const unauthorized = studio.errorStatus === 401;
 
   const readySources = useMemo(
     () => studio.sources.filter((s) => s.status === 'ready'),
@@ -43,10 +62,12 @@ export function App() {
   );
   const activeSource = sourceId || readySources[0]?.id || '';
 
-  const counts = {
+  const counts: Record<View, number> = {
     studio: studio.clips.length,
     sources: studio.sources.length,
     publish: studio.queue.filter((q) => q.status !== 'published').length,
+    chat: 0,
+    system: 0,
     integrations: studio.integrations.length,
   };
 
@@ -78,6 +99,17 @@ export function App() {
   async function cancel(id: string) {
     await api.cancelJob(id);
     await studio.refresh();
+  }
+
+  if (locked || unauthorized) {
+    return (
+      <LockScreen
+        onUnlock={() => {
+          setLocked(false);
+          void studio.refresh();
+        }}
+      />
+    );
   }
 
   return (
@@ -346,6 +378,37 @@ export function App() {
               </div>
             </header>
             <PublishPanel queue={studio.queue} onChanged={() => void studio.refresh()} />
+          </>
+        ) : null}
+
+        {view === 'chat' ? (
+          <>
+            <header className="topbar">
+              <div>
+                <h1 className="page-title">Chat</h1>
+                <p className="page-sub">
+                  The studio agent can see everything and act on it — it cuts, it queues, it
+                  retries. Give it a job, or let it run one on its own.
+                </p>
+              </div>
+            </header>
+            <ChatPanel onChanged={() => void studio.refresh()} />
+          </>
+        ) : null}
+
+        {view === 'system' ? (
+          <>
+            <header className="topbar">
+              <div>
+                <h1 className="page-title">System</h1>
+                <p className="page-sub">
+                  Every part of ClipForge — the database, the render engines, the workflow engine,
+                  Postiz, the publish scheduler and the agent — and whether it is healthy right
+                  now.
+                </p>
+              </div>
+            </header>
+            <SystemPanel />
           </>
         ) : null}
 

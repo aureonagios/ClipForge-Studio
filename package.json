@@ -33,7 +33,9 @@
     "api:pipeline-parity": "node scripts/verify-pipeline-parity.mjs",
     "api:bench": "node scripts/bench-rust-api.mjs",
     "api:integration": "node scripts/verify-rust-integration.mjs",
-    "api:scheduler": "node scripts/verify-scheduler.mjs"
+    "api:scheduler": "node scripts/verify-scheduler.mjs",
+    "api:agent": "node scripts/verify-agent.mjs",
+    "api:security": "node scripts/verify-security.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

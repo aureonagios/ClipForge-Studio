@@ -202,9 +202,17 @@ impl N8nIntegration {
             "source": "clipforge-studio",
         });
 
-        let res = client
-            .post(&url)
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
+        let mut req = client.post(&url);
+        req = req.header(reqwest::header::CONTENT_TYPE, "application/json");
+        // The shared secret proves to the engine that this webhook came from
+        // ClipForge and not from the open internet.
+        if !cfg.security.webhook_secret.is_empty() {
+            req = req.header(
+                "X-Clipforge-Webhook-Secret",
+                cfg.security.webhook_secret.as_str(),
+            );
+        }
+        let res = req
             .json(&payload)
             .timeout(std::time::Duration::from_millis(cfg.n8n.timeout_ms))
             .send()
@@ -262,9 +270,15 @@ impl N8nIntegration {
         body.insert("event".into(), json!("clipforge.clip.ready"));
         body.insert("clip".into(), clip);
 
-        let _ = client
-            .post(&cfg.n8n.webhook_url)
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
+        let mut req = client.post(&cfg.n8n.webhook_url);
+        req = req.header(reqwest::header::CONTENT_TYPE, "application/json");
+        if !cfg.security.webhook_secret.is_empty() {
+            req = req.header(
+                "X-Clipforge-Webhook-Secret",
+                cfg.security.webhook_secret.as_str(),
+            );
+        }
+        let _ = req
             .json(&Value::Object(body))
             .timeout(std::time::Duration::from_millis(cfg.n8n.timeout_ms))
             .send()

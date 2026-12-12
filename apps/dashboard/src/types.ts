@@ -94,3 +94,71 @@ export interface StatusResponse {
   mediaDir: string;
   db: number;
 }
+
+// ── the agent ───────────────────────────────────────────────────────────────
+
+export interface ChatMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
+export interface AgentStep {
+  tool: string;
+  args: Record<string, unknown>;
+  result: string;
+}
+
+export interface ChatAnswer {
+  reply: string;
+  steps: AgentStep[];
+  toolCalls: Array<{ tool: string; args: Record<string, unknown> }>;
+}
+
+export interface AgentTask {
+  id: string;
+  title: string;
+  prompt: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  schedule: string | null;
+  parent_id: string | null;
+  result: string | null;
+  error: string | null;
+  attempts: number;
+  next_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The whole system in one view — the API, the engine, Postiz, the agent. */
+export interface SystemReport {
+  ok: boolean;
+  service: string;
+  version: string;
+  uptimeSec: number;
+  database: {
+    clips: number;
+    sources: number;
+    devices: number;
+    jobs: Array<{ status: string; n: number }>;
+  };
+  queue: { pending: number; running: number; limit: number };
+  engines: EngineInfo[];
+  workflowEngine: { status: string | null; detail: string | null; workflows: number };
+  postiz: { status: string | null; detail: string | null };
+  scheduler: {
+    enabled: boolean;
+    intervalMs: number;
+    maxAttempts: number;
+    queue: Array<{ status: string; n: number }>;
+  };
+  agent: {
+    llm: { configured: boolean; model: string; baseUrl: string; local: boolean };
+    tasks: Record<string, number>;
+    tools: number;
+  };
+  security: {
+    keyRequired: boolean;
+    rateLimitPerMinute: number;
+    privateSourcesAllowed: boolean;
+  };
+}

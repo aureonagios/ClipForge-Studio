@@ -14,6 +14,18 @@
 # The Postiz service needs PostgreSQL, Redis and a Temporal cluster, so the
 # stack is heavier than ClipForge alone. If you only want the clip factory,
 # run `docker compose up -d clipforge` and skip the rest.
+#
+# ── exposing it to the internet ──────────────────────────────────────────────
+# Every port is bound to 127.0.0.1 by default, so nothing is reachable from
+# outside the machine until you say so. Two switches:
+#
+#   CLIPFORGE_BIND=0.0.0.0        publish the ports on every interface
+#   CLIPFORGE_API_KEY=<a secret>  make the API refuse calls without the key
+#
+# Even with both on, put a TLS reverse proxy in front: the dashboard's media
+# files and the `/media` route are served without a key (a <video> tag cannot
+# send a header), so the proxy is what actually keeps the files private.
+# See docs/SECURITY.md.
 
 services:
   clipforge:
@@ -23,7 +35,7 @@ services:
     container_name: clipforge
     restart: unless-stopped
     ports:
-      - '4318:4318'
+      - '${CLIPFORGE_BIND:-127.0.0.1}:4318:4318'
     environment:
       CLIPFORGE_PORT: '4318'
       CLIPFORGE_PUBLIC_URL: ${CLIPFORGE_PUBLIC_URL:-http://localhost:4318}
@@ -33,6 +45,16 @@ services:
       POSTIZ_API_KEY: ${POSTIZ_API_KEY:-}
       N8N_API_KEY: ${N8N_API_KEY:-}
       N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://workflow-engine:5678/webhook/clipforge-clip-ready}
+      # The key every /api call needs. Empty means "no key" — do that only
+      # on a machine nobody else can reach.
+      CLIPFORGE_API_KEY: ${CLIPFORGE_API_KEY:-}
+      CLIPFORGE_RATE_LIMIT_PER_MINUTE: ${CLIPFORGE_RATE_LIMIT_PER_MINUTE:-600}
+      # Signs the webhook ClipForge fires at the workflow engine, so the
+      # engine's public webhook can still be locked to ClipForge alone.
+      CLIPFORGE_WEBHOOK_SECRET: ${CLIPFORGE_WEBHOOK_SECRET:-}
+      CLIPFORGE_LLM_BASE_URL: ${CLIPFORGE_LLM_BASE_URL:-https://api.openai.com/v1}
+      CLIPFORGE_LLM_API_KEY: ${CLIPFORGE_LLM_API_KEY:-}
+      CLIPFORGE_LLM_MODEL: ${CLIPFORGE_LLM_MODEL:-gpt-4o-mini}
     volumes:
       - clipforge-data:/app/data
     depends_on:
@@ -52,7 +74,7 @@ services:
     restart: unless-stopped
     profiles: [rust-api]
     ports:
-      - '${CLIPFORGE_RUST_PORT:-4318}:4318'
+      - '${CLIPFORGE_BIND:-127.0.0.1}:${CLIPFORGE_RUST_PORT:-4318}:4318'
     environment:
       CLIPFORGE_PORT: '4318'
       CLIPFORGE_PUBLIC_URL: ${CLIPFORGE_PUBLIC_URL:-http://localhost:4318}
@@ -62,6 +84,12 @@ services:
       POSTIZ_API_KEY: ${POSTIZ_API_KEY:-}
       N8N_API_KEY: ${N8N_API_KEY:-}
       N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://workflow-engine:5678/webhook/clipforge-clip-ready}
+      CLIPFORGE_API_KEY: ${CLIPFORGE_API_KEY:-}
+      CLIPFORGE_RATE_LIMIT_PER_MINUTE: ${CLIPFORGE_RATE_LIMIT_PER_MINUTE:-600}
+      CLIPFORGE_WEBHOOK_SECRET: ${CLIPFORGE_WEBHOOK_SECRET:-}
+      CLIPFORGE_LLM_BASE_URL: ${CLIPFORGE_LLM_BASE_URL:-https://api.openai.com/v1}
+      CLIPFORGE_LLM_API_KEY: ${CLIPFORGE_LLM_API_KEY:-}
+      CLIPFORGE_LLM_MODEL: ${CLIPFORGE_LLM_MODEL:-gpt-4o-mini}
     volumes:
       - clipforge-rust-data:/app/data
     depends_on:
@@ -75,12 +103,16 @@ services:
     container_name: clipforge-workflow-engine
     restart: unless-stopped
     ports:
-      - '5678:5678'
+      - '${CLIPFORGE_BIND:-127.0.0.1}:5678:5678'
     environment:
       CLIPFORGE_WF_PORT: '5678'
       CLIPFORGE_WF_DB: /data/clipforge-wf.db
       # When set, /api/v1 requires this key in the X-N8N-API-KEY header.
       CLIPFORGE_WF_API_KEY: ${N8N_API_KEY:-}
+      # When set, /webhook/<path> requires this secret in the
+      # X-Clipforge-Webhook-Secret header — set it to the same value as the
+      # API's CLIPFORGE_WEBHOOK_SECRET.
+      CLIPFORGE_WF_WEBHOOK_SECRET: ${CLIPFORGE_WEBHOOK_SECRET:-}
       POSTIZ_URL: http://postiz:3000
       POSTIZ_AGENT_API_KEY: ${POSTIZ_AGENT_API_KEY:-}
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
@@ -95,7 +127,7 @@ services:
     restart: unless-stopped
     profiles: [legacy-n8n]
     ports:
-      - '5679:5678'
+      - '${CLIPFORGE_BIND:-127.0.0.1}:5679:5678'
     environment:
       N8N_HOST: localhost
       N8N_PORT: '5678'
@@ -123,7 +155,7 @@ services:
     container_name: clipforge-postiz
     restart: unless-stopped
     ports:
-      - '4007:5000'
+      - '${CLIPFORGE_BIND:-127.0.0.1}:4007:5000'
     environment:
       MAIN_URL: ${POSTIZ_MAIN_URL:-http://localhost:4007}
       FRONTEND_URL: ${POSTIZ_MAIN_URL:-http://localhost:4007}
