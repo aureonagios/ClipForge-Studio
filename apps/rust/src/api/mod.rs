@@ -16,3 +16,4 @@ pub mod orchestrator;
 pub mod pipeline;
 pub mod queue;
 pub mod routes;
+pub mod scheduler;

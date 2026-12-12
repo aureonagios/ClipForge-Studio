@@ -7,7 +7,30 @@ import type {
   StatusResponse,
 } from '../types.ts';
 
-const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+/**
+ * Where the API lives.
+ *
+ * The build-time value (`VITE_API_URL`) is the default. A deployed build
+ * can also be pointed at an API at runtime — `?api=https://…` in the address
+ * bar, remembered for next time — so the same static bundle works against a
+ * local box, a staging server or a production one.
+ */
+function resolveBase(): string {
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get('api');
+    if (fromUrl) {
+      window.localStorage.setItem('clipforge.api', fromUrl);
+      return fromUrl.replace(/\/$/, '');
+    }
+    const saved = window.localStorage.getItem('clipforge.api');
+    if (saved) return saved.replace(/\/$/, '');
+  } catch {
+    /* no window, or storage is blocked — fall through */
+  }
+  return (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+}
+
+const BASE = resolveBase();
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {

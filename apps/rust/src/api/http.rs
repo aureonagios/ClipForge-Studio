@@ -1,8 +1,6 @@
 //! The HTTP application — a port of `apps/api/src/app.ts`.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use axum::extract::Request;
 use axum::http::header::{
@@ -17,8 +15,6 @@ use axum::Router;
 use tower_http::services::{ServeDir, ServeFile};
 
 use super::config::config;
-use super::db::Db;
-use super::queue::JobQueue;
 use super::routes::{self, AppState};
 
 /// True when the Origin header points at the same host:port we serve on.
@@ -87,20 +83,17 @@ async fn cors(request: Request, next: Next) -> Response {
     response
 }
 
-/// Build the application.
-pub fn create_app(db: Arc<Mutex<Db>>, queue: Arc<JobQueue>) -> Router {
-    let cfg = config();
-    let http = reqwest::Client::builder()
+/// The HTTP client every outbound call shares.
+pub fn client() -> reqwest::Client {
+    reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .build()
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
 
-    let state = AppState {
-        db,
-        queue,
-        http,
-        started_at: Instant::now(),
-    };
+/// Build the application.
+pub fn create_app(state: AppState) -> Router {
+    let cfg = config();
 
     let mut app = Router::new()
         .route("/api/health", get(routes::health))

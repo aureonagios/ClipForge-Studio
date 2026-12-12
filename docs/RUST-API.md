@@ -91,6 +91,7 @@ compare.
 npm run api:parity          # the same request, both servers, field by field
 npm run api:pipeline-parity # the same source video, both runtimes
 npm run api:integration     # Rust API → Rust engine → Postiz, end to end
+npm run api:scheduler       # a scheduled post goes out on its own
 npm run api:bench           # start-up, memory, latency, throughput
 ```
 
@@ -164,8 +165,9 @@ The Postiz adapter receives `Post this clip to instagram.` — not the old
 
 ### The test suite
 
-- **26 Rust tests** pass — 8 unit, 12 ported from the Node API's own unit
-  tests, 6 conformance tests that run the real shipped workflow JSONs.
+- **33 Rust tests** pass — 8 unit, 12 ported from the Node API's own unit
+  tests, 6 conformance tests that run the real shipped workflow JSONs and
+  7 for the publishing scheduler.
 - **21 TypeScript tests** still pass, unchanged. The Node code was not
   modified, so the dashboard, the desktop shell and the Android shell are
   unaffected.
@@ -188,6 +190,55 @@ shipped. Each one has a regression test.
    comes *before* the timestamp, and the parser only looked at the first line.
 5. **`to_srt` was missing the blank line between cues**, which made the
    subtitle file invalid for ffmpeg.
+
+## The publishing scheduler
+
+`POST /api/publish/queue` with a `publishAt` in the future inserts a row and
+stops there. **Nothing behind it ever picked that row up** — the post sat in
+the queue forever. Postiz was supposed to own the schedule, but Postiz is
+optional, so on a Rust-only stack a scheduled post was a dead letter.
+
+The scheduler is that missing backend, and it lives inside the API binary:
+
+| | |
+|---|---|
+| **What it does** | every tick it claims the publish-queue rows that are due and delivers them |
+| **Where** | `apps/rust/src/api/scheduler.rs`, a background task in the same process |
+| **Schema change** | **none** — it uses the columns the TypeScript API already has |
+| **HTTP contract** | **unchanged** — no new endpoint, no changed response |
+
+The trick is that the backoff needs a "next attempt" marker and the schema has
+no column for one. It uses `updated_at`: on a failure, `updated_at` holds the
+moment the next attempt is due, and the claim query only takes rows whose
+`updated_at` has passed. `scheduled_at` keeps the user's own time, untouched.
+
+### How a row moves
+
+```
+queued ──▶ sending ──▶ published
+              │
+              └─▶ failed ──▶ queued (after the backoff, up to N attempts)
+```
+
+### The settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CLIPFORGE_SCHEDULER_ENABLED` | `true` | set to `false` to switch it off |
+| `CLIPFORGE_SCHEDULER_INTERVAL_MS` | `30000` | how often the queue is checked |
+| `CLIPFORGE_SCHEDULER_MAX_ATTEMPTS` | `5` | how many tries before giving up |
+| `CLIPFORGE_SCHEDULER_BACKOFF_BASE_MS` | `60000` | the first retry wait |
+| `CLIPFORGE_SCHEDULER_BACKOFF_CAP_MS` | `3600000` | the longest retry wait |
+| `CLIPFORGE_SCHEDULER_BATCH` | `20` | how many rows one tick may claim |
+
+### How it was verified
+
+`npm run api:scheduler` — **12/12 checks pass**. The API runs with a 400 ms
+tick, a post is scheduled for three seconds out, and the harness checks that it
+is **not** delivered early, that it **is** delivered when the time comes, that
+the queue row ends up `published` with the remote id, that the clip is flagged
+published, and that the Postiz adapter received the real provider and the
+schedule.
 
 ## Performance — measured, not estimated
 

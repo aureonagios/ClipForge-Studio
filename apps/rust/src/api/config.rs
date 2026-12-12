@@ -95,6 +95,20 @@ pub struct N8nConfig {
     pub timeout_ms: u64,
 }
 
+/// The publishing scheduler — ClipForge's own backend for scheduled posts.
+///
+/// These are Rust-only additions; the Node API has no scheduler and does not
+/// need one, so the HTTP contract is unchanged.
+#[derive(Debug, Clone)]
+pub struct SchedulerConfig {
+    pub enabled: bool,
+    pub interval_ms: u64,
+    pub max_attempts: u32,
+    pub backoff_base_ms: u64,
+    pub backoff_cap_ms: u64,
+    pub batch: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct LlmConfig {
     pub base_url: String,
@@ -115,6 +129,7 @@ pub struct Config {
     pub postiz: PostizConfig,
     pub n8n: N8nConfig,
     pub llm: LlmConfig,
+    pub scheduler: SchedulerConfig,
 }
 
 impl Config {
@@ -189,6 +204,14 @@ impl Config {
                 base_url: env_str("CLIPFORGE_LLM_BASE_URL", "https://api.openai.com/v1"),
                 api_key: env_str("CLIPFORGE_LLM_API_KEY", ""),
                 model: env_str("CLIPFORGE_LLM_MODEL", "gpt-4o-mini"),
+            },
+            scheduler: SchedulerConfig {
+                enabled: env_str("CLIPFORGE_SCHEDULER_ENABLED", "true") != "false",
+                interval_ms: env_num("CLIPFORGE_SCHEDULER_INTERVAL_MS", 30_000.0).max(200.0) as u64,
+                max_attempts: env_num("CLIPFORGE_SCHEDULER_MAX_ATTEMPTS", 5.0).max(1.0) as u32,
+                backoff_base_ms: env_num("CLIPFORGE_SCHEDULER_BACKOFF_BASE_MS", 60_000.0).max(1000.0) as u64,
+                backoff_cap_ms: env_num("CLIPFORGE_SCHEDULER_BACKOFF_CAP_MS", 3_600_000.0).max(1000.0) as u64,
+                batch: env_num("CLIPFORGE_SCHEDULER_BATCH", 20.0).max(1.0) as usize,
             },
         }
     }

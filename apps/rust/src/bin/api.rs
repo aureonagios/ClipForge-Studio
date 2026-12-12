@@ -1,12 +1,15 @@
 //! The ClipForge API server — the Rust twin of `apps/api/src/index.ts`.
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use clipforge_wf::api::config::config;
 use clipforge_wf::api::db::Db;
-use clipforge_wf::api::http::create_app;
+use clipforge_wf::api::http::{client, create_app};
 use clipforge_wf::api::logger;
 use clipforge_wf::api::queue::JobQueue;
+use clipforge_wf::api::routes::AppState;
+use clipforge_wf::api::scheduler;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -24,7 +27,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let db = Arc::new(Mutex::new(Db::open()?));
     let queue = JobQueue::new(cfg.concurrency);
-    let app = create_app(db, queue);
+    let state = AppState {
+        db,
+        queue,
+        http: client(),
+        started_at: Instant::now(),
+    };
+    let app = create_app(state.clone());
+
+    // The publishing scheduler — the backend behind a scheduled post.
+    scheduler::spawn(state);
 
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;

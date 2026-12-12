@@ -39,6 +39,7 @@ same JSON shapes, same SQLite schema, same environment variables.
   api/integrations.rs the n8n and Postiz clients
   api/queue.rs        the in-process job queue
   api/orchestrator.rs the job runner
+  api/scheduler.rs    the publishing scheduler — scheduled posts go out on their own
   api/routes.rs       the HTTP routes
   api/http.rs         the router, CORS, static media and dashboard
   bin/api.rs          the server entry point
@@ -61,6 +62,8 @@ npm run wf:test             # the Rust tests
 npm run wf:verify           # the TS n8n adapter against the Rust engine
 npm run api:parity          # the Node API against the Rust API
 npm run api:pipeline-parity # the same source video through both runtimes
+npm run api:integration     # Rust API → Rust engine → Postiz, end to end
+npm run api:scheduler       # a scheduled post goes out on its own
 npm run api:bench           # Node vs Rust: start-up, memory, latency, throughput
 ```
 

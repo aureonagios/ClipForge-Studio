@@ -176,6 +176,15 @@ impl Db {
     pub fn execute(&self, sql: &str, params: &[&dyn ToSql]) {
         let _ = self.conn.execute(sql, params);
     }
+
+    /// Run a statement and report how many rows it changed.
+    ///
+    /// The scheduler uses this to claim a row exactly once: the UPDATE is
+    /// guarded by the row's current status, so only the caller that changes
+    /// it from 'queued' gets a non-zero count.
+    pub fn execute_count(&self, sql: &str, params: &[&dyn ToSql]) -> usize {
+        self.conn.execute(sql, params).unwrap_or(0)
+    }
 }
 
 /// Convert a SQLite value into JSON the way the TypeScript API does.
