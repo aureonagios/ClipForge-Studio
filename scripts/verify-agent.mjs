@@ -132,6 +132,13 @@ for (const suffix of ['', '-wal', '-shm']) {
 }
 
 const procs = [];
+// The processes this test starts must not outlive it: the next run would find
+// them holding the port, and the stale one would answer in their place.
+process.on('exit', () => {
+  for (const p of procs) {
+    try { p.proc.kill('SIGKILL'); } catch { /* gone */ }
+  }
+});
 function start(name, cmd, args, env) {
   const proc = spawn(cmd, args, {
     cwd: repoRoot,

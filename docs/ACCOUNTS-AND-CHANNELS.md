@@ -99,10 +99,19 @@ hands over the link (`/api/social/connect/:provider`, or
 `/api/social/reconnect/:provider/:account` for one that has gone stale) and
 checks afterwards whether it worked.
 
-**Sync.** `POST /api/social/sync` asks Postiz what is connected and writes the
-answer into the person's list. A background task does the same every
-`CLIPFORGE_SOCIAL_SYNC_INTERVAL_MS`. When Postiz cannot be reached the studio
-keeps what it has and says so — it never guesses.
+**Who owns a channel.** A Postiz integration belongs to the person who
+**claimed** it — either by naming it (a handle, an address, or the integration
+id) or by clicking *Connect* and saying yes on the network. An integration
+nobody has claimed stays with nobody, and one person's page never lands in
+another person's list. Without that rule every person in the studio would be
+handed every other person's channels, because Postiz is one shared space.
+
+**Sync.** `POST /api/social/sync` asks Postiz what is connected and confirms the
+person's claims against it: a claim whose handle matches an integration is
+marked connected (or *needs reconnect* when Postiz says the token has gone
+stale), and an integration nobody claimed is left alone. A background task does
+the same every `CLIPFORGE_SOCIAL_SYNC_INTERVAL_MS`. When Postiz cannot be
+reached the studio keeps what it has and says so — it never guesses.
 
 **Set once, set everywhere.** `POST /api/publish/queue` defaults the provider
 and the integration id to the person's own connected channel, so a publish goes
@@ -152,7 +161,7 @@ GET    /api/social/defaults    where a publish goes when nobody says
 
 ```bash
 npm run api:auth     # 26 probes — accounts, sessions, ownership
-npm run api:social   # 22 probes — channels, mailboxes, connect, sync
+npm run api:social   # 30 probes — claims, channels, mailboxes, connect, sync
 ```
 
 Both stand up a real API against a temp database (and a fake Postiz), and

@@ -278,9 +278,24 @@ pub async fn fetch(client: &reqwest::Client) -> (Vec<Value>, Vec<String>) {
     (items, errors)
 }
 
+/// The marker for a claim that has no name yet — the person clicked
+/// "Connect" and has not said yes on the network.
+pub const CLAIM: &str = "claim";
+
 /// Write what Postiz told us into the account list.
+///
+/// A Postiz integration belongs to the person who **claimed** it — either by
+/// naming it (a handle, an address, or the integration id) or by clicking
+/// "Connect" and saying yes on the network. An integration nobody has claimed
+/// is left alone: one person must never be handed another person's channel,
+/// and one person's page must never appear in another person's list.
+///
+/// The claim is what the person asked for by hand; this only confirms it.
 pub fn apply(db: &Db, owner: &str, items: &[Value]) -> usize {
     let mut found = 0usize;
+    // Postiz can answer the same channel from more than one route; each one
+    // must only be counted — and applied — once.
+    let mut seen: Vec<String> = Vec::new();
     for item in items {
         let provider = item.get("provider").and_then(|v| v.as_str()).unwrap_or("");
         if provider.is_empty() {
@@ -303,11 +318,58 @@ pub fn apply(db: &Db, owner: &str, items: &[Value]) -> usize {
             .or_else(|| item.get("userName"))
             .and_then(|v| v.as_str())
             .unwrap_or("");
+
+        let key = format!("{provider}/{external}");
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+
+        // The claim this integration belongs to: an exact name, or a pending
+        // "Connect" for this network that nobody else has taken.
+        let claim = db
+            .get(
+                "SELECT id FROM social_accounts \
+                 WHERE owner_id = ?1 AND provider = ?2 AND IFNULL(external_id,'') <> 'claim' \
+                   AND ( (?3 <> '' AND IFNULL(external_id,'') = ?3) \
+                     OR (?4 <> '' AND IFNULL(username,'') = ?4) \
+                     OR (?5 <> '' AND IFNULL(email,'') = ?5) ) \
+                   AND NOT EXISTS (SELECT 1 FROM social_accounts o \
+                                   WHERE o.owner_id <> ?1 AND o.external_id = ?3) \
+                 ORDER BY created_at LIMIT 1",
+                &[&owner, &provider, &external, &username, &email],
+            )
+            .or_else(|| {
+                db.get(
+                    "SELECT id FROM social_accounts \
+                     WHERE owner_id = ?1 AND provider = ?2 AND status = 'pending' \
+                       AND external_id = 'claim' \
+                       AND NOT EXISTS (SELECT 1 FROM social_accounts o \
+                                       WHERE o.owner_id <> ?1 AND o.external_id = ?3) \
+                     ORDER BY created_at LIMIT 1",
+                    &[&owner, &provider, &external],
+                )
+            });
+        let Some(claim) = claim else { continue };
+        let id = claim.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if id.is_empty() {
+            continue;
+        }
+
         let account_type = if email.is_empty() { "channel" } else { "mailbox" };
         let stale = item.get("refreshNeeded").and_then(|v| v.as_bool()).unwrap_or(false)
             || item.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false);
         let status = if stale { "needs-reconnect" } else { "connected" };
-        upsert(db, owner, provider, external, label, account_type, email, username, status, item);
+        let now = super::ids::now_iso();
+        let payload = item.to_string();
+        db.execute(
+            "UPDATE social_accounts SET external_id = ?1, label = ?2, email = ?3, username = ?4, \
+             account_type = ?5, status = ?6, provider_data = ?7, updated_at = ?8, synced_at = ?8 \
+             WHERE id = ?9",
+            &[
+                &external, &label, &email, &username, &account_type, &status, &payload, &now, &id,
+            ],
+        );
         found += 1;
     }
     found

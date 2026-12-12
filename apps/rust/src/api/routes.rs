@@ -1700,14 +1700,46 @@ pub async fn social_sync(
 /// Every one of these networks wants the account owner to say yes at least
 /// once, so ClipForge cannot connect them on their behalf — it hands over the
 /// link and checks afterwards whether it worked.
-pub async fn social_connect(Path(provider): Path<String>) -> Json<Value> {
+pub async fn social_connect(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+    Path(provider): Path<String>,
+) -> Response {
     let url = social::connect_url(&provider);
+
+    // Remember that this person is waiting for this network, so the channel
+    // Postiz reports afterwards is theirs and not somebody else's.
+    if let Some(owner) = user.owner() {
+        if let Ok(guard) = state.db.lock() {
+            let already = guard.get(
+                "SELECT id FROM social_accounts WHERE owner_id = ?1 AND provider = ?2 \
+                 AND status = 'connected' LIMIT 1",
+                &[&owner, &provider],
+            );
+            if already.is_none() {
+                social::upsert(
+                    &guard,
+                    owner,
+                    &provider,
+                    social::CLAIM,
+                    "",
+                    "channel",
+                    "",
+                    "",
+                    "pending",
+                    &json!({ "addedBy": "connect" }),
+                );
+            }
+        }
+    }
+
     Json(json!({
         "ok": true,
         "provider": provider,
         "connectUrl": url,
         "note": "this opens the network's own sign-in; come back and sync afterwards",
     }))
+    .into_response()
 }
 
 /// The link for one account that has gone stale.
@@ -1754,10 +1786,25 @@ pub async fn social_add_account(
         )
         .into_response();
     }
-    let email = body.get("email").and_then(|v| v.as_str()).unwrap_or("");
-    let label = body.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let email = body.get("email").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let username = body
+        .get("username")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let label = body.get("label").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let account_type = if email.is_empty() { "channel" } else { "mailbox" };
-    let label = if label.is_empty() { email } else { label };
+    // The handle is what the person called it — the claim a sync will match
+    // against the channel Postiz knows about.
+    let handle = if !email.is_empty() { email.clone() } else { username.clone() };
+    let label = if !label.is_empty() {
+        label
+    } else if !handle.is_empty() {
+        handle.clone()
+    } else {
+        provider.to_string()
+    };
 
     let guard = match state.db.lock() {
         Ok(g) => g,
@@ -1767,11 +1814,11 @@ pub async fn social_add_account(
         &guard,
         &owner,
         provider,
-        email,
-        label,
+        if handle.is_empty() { social::CLAIM } else { &handle },
+        &label,
         account_type,
-        email,
-        email,
+        &email,
+        &username,
         "pending",
         &json!({ "addedBy": "person" }),
     );

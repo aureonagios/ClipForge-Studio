@@ -21,6 +21,7 @@ export function SocialPanel({ onChanged }: { onChanged?: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
 
   const [addProvider, setAddProvider] = useState('gmail');
+  const [addUsername, setAddUsername] = useState('');
   const [addEmail, setAddEmail] = useState('');
   const [addLabel, setAddLabel] = useState('');
 
@@ -111,21 +112,21 @@ export function SocialPanel({ onChanged }: { onChanged?: () => void }) {
   }
 
   async function addAccount() {
-    if (!addEmail.trim() && addProvider !== 'email') {
-      // A channel may be added without an address; a mailbox may not.
-      if (addProvider === 'gmail' || addProvider === 'microsoft') {
-        setError('A mailbox needs an email address.');
-        return;
-      }
+    // A mailbox is an address; a channel is a handle.
+    if (!addEmail.trim() && !addUsername.trim()) {
+      setError('Tell the studio which account this is — a handle or an address.');
+      return;
     }
     setBusy('add');
     setError(null);
     try {
       const result = await api.addSocialAccount({
         provider: addProvider,
+        username: addUsername.trim() || undefined,
         email: addEmail.trim() || undefined,
         label: addLabel.trim() || undefined,
       });
+      setAddUsername('');
       setAddEmail('');
       setAddLabel('');
       setNote('Added. Open the link to let the network know.');
@@ -282,7 +283,19 @@ export function SocialPanel({ onChanged }: { onChanged?: () => void }) {
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="add-email">Email address</label>
+                <label htmlFor="add-username">Handle on that network</label>
+                <input
+                  id="add-username"
+                  type="text"
+                  value={addUsername}
+                  placeholder="your.studio"
+                  onChange={(e) => setAddUsername(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="add-email">Email address (for a mailbox)</label>
                 <input
                   id="add-email"
                   type="email"
@@ -291,16 +304,16 @@ export function SocialPanel({ onChanged }: { onChanged?: () => void }) {
                   onChange={(e) => setAddEmail(e.target.value)}
                 />
               </div>
-            </div>
-            <div className="field">
-              <label htmlFor="add-label">Name for it (optional)</label>
-              <input
-                id="add-label"
-                type="text"
-                value={addLabel}
-                placeholder="Work mail"
-                onChange={(e) => setAddLabel(e.target.value)}
-              />
+              <div className="field">
+                <label htmlFor="add-label">Name for it (optional)</label>
+                <input
+                  id="add-label"
+                  type="text"
+                  value={addLabel}
+                  placeholder="Work mail"
+                  onChange={(e) => setAddLabel(e.target.value)}
+                />
+              </div>
             </div>
             <button
               className="btn btn-primary"
@@ -310,8 +323,10 @@ export function SocialPanel({ onChanged }: { onChanged?: () => void }) {
               <IconPlus size={15} /> Add and connect
             </button>
             <p className="tiny muted" style={{ marginTop: 10 }}>
-              ClipForge never holds your passwords. The network asks you itself,
-              and ClipForge only keeps the list of what you connected.
+              ClipForge never holds your passwords. The network asks you itself, and
+              ClipForge only keeps the list of what you connected. Name the account
+              and the studio matches it to the channel Postiz knows about — one
+              person's pages never land in another person's list.
             </p>
           </div>
         </div>

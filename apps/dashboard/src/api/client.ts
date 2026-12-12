@@ -223,7 +223,7 @@ export const api = {
   // ── the channels ─────────────────────────────────────────────────────────
   socialProviders: () => req<{ providers: SocialProvider[] }>('/api/social/providers'),
   socialAccounts: () => req<{ items: SocialAccount[] }>('/api/social/accounts'),
-  addSocialAccount: (body: { provider: string; email?: string; label?: string }) =>
+  addSocialAccount: (body: { provider: string; email?: string; username?: string; label?: string }) =>
     req<{ ok: boolean; account: SocialAccount; connectUrl: string }>('/api/social/accounts', {
       method: 'POST',
       body: JSON.stringify(body),

@@ -94,6 +94,13 @@ function startSink(port) {
 }
 
 const procs = [];
+// The processes this test starts must not outlive it: the next run would find
+// them holding the port, and the stale one would answer in their place.
+process.on('exit', () => {
+  for (const p of procs) {
+    try { p.proc.kill('SIGKILL'); } catch { /* gone */ }
+  }
+});
 function start(name, cmd, args, env) {
   const proc = spawn(cmd, args, {
     cwd: repoRoot,
@@ -204,7 +211,12 @@ async function main() {
   r = await api('/api/auth/status');
   record(
     'GET /api/auth/status says a key is required',
-    r.status === 200 && r.json && r.json.required === true,
+    r.status === 200 && r.json && r.json.keyRequired === true,
+    'got ' + r.status + ' ' + r.text.slice(0, 120),
+  );
+  record(
+    'GET /api/auth/status says no account is required yet',
+    r.status === 200 && r.json && r.json.required === false && r.json.mode === 'open',
     'got ' + r.status + ' ' + r.text.slice(0, 120),
   );
 
