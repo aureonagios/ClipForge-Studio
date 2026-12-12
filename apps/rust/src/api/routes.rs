@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{Extension, Path, Query, RawQuery, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Map, Value};
 
+use super::auth::CurrentUser;
 use super::config::{clipforge_url, config};
 use super::db::{parse_json, Db};
 use super::engines;
@@ -23,6 +24,7 @@ use super::integrations::{N8nIntegration, PostizIntegration, PublishRequest, Pub
 use super::logger;
 use super::orchestrator::{publish_request, run_job, RunEnv};
 use super::security::RateLimiter;
+use super::social;
 use super::pipeline::ingest;
 use super::queue::JobQueue;
 
@@ -63,12 +65,48 @@ fn invalid_body(field: &str, message: &str) -> Response {
 
 /// Whether this API needs a key, and whether the one presented is good.
 ///
-/// Open, so a dashboard can find out whether it has to ask for a key.
-pub async fn auth_status() -> Json<Value> {
+/// Open, so a dashboard can find out whether it has to ask for a key — and,
+/// now, whether it has to show the sign-in page first.
+pub async fn auth_status(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Json<Value> {
     let cfg = config();
+    let guard = state.db.lock();
+    let (mode, signup, accounts) = match guard {
+        Ok(db) => (
+            super::auth::mode(&db),
+            super::auth::signup_open(&db),
+            db.get("SELECT COUNT(*) as n FROM users", &[])
+                .and_then(|v| v.get("n").and_then(|n| n.as_i64()))
+                .unwrap_or(0),
+        ),
+        Err(_) => ("open".to_string(), true, 0),
+    };
+    let signed_in = user.owner().is_some();
+    let mut providers = vec![json!({ "id": "email", "name": "Email", "enabled": true })];
+    if super::auth::google_ready() {
+        providers.push(json!({ "id": "google", "name": "Google", "enabled": true }));
+    }
     Json(json!({
-        "required": !cfg.security.api_key.is_empty(),
         "ok": true,
+        "mode": mode,
+        "required": mode == "users",
+        "keyRequired": !cfg.security.api_key.is_empty(),
+        "signedIn": signed_in,
+        "user": if signed_in {
+            json!({
+                "id": user.id,
+                "email": user.email,
+                "name": user.name,
+                "via": user.via,
+            })
+        } else {
+            Value::Null
+        },
+        "providers": providers,
+        "allowSignup": signup,
+        "usersExist": accounts > 0,
     }))
 }
 
@@ -102,8 +140,11 @@ pub async fn auth_login(Json(body): Json<Value>) -> Response {
     response
 }
 
-/// Forget the session cookie.
-pub async fn auth_logout() -> Response {
+/// Forget the session cookie — the key's and the person's.
+pub async fn auth_logout(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
     let mut response = (StatusCode::OK, Json(json!({ "ok": true }))).into_response();
     let cookie = format!(
         "{}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
@@ -112,7 +153,277 @@ pub async fn auth_logout() -> Response {
     if let Ok(value) = axum::http::HeaderValue::from_str(&cookie) {
         response.headers_mut().insert("set-cookie", value);
     }
+    if let Ok(value) = axum::http::HeaderValue::from_str(&super::auth::clear_cookie()) {
+        response.headers_mut().append("set-cookie", value);
+    }
+    // And the session itself.
+    if let Some(token) = user.token.as_ref() {
+        if let Ok(db) = state.db.lock() {
+            super::auth::destroy_session(&db, token);
+        }
+    }
     response
+}
+
+/// Who am I?
+pub async fn auth_me(Extension(user): Extension<CurrentUser>) -> Json<Value> {
+    if user.owner().is_some() {
+        Json(json!({
+            "ok": true,
+            "signedIn": true,
+            "user": {
+                "id": user.id,
+                "email": user.email,
+                "name": user.name,
+                "via": user.via,
+            },
+        }))
+    } else {
+        Json(json!({ "ok": true, "signedIn": false, "user": Value::Null }))
+    }
+}
+
+/// Which ways can a person sign in?
+pub async fn auth_providers() -> Json<Value> {
+    let mut providers = vec![json!({ "id": "email", "name": "Email", "enabled": true })];
+    if super::auth::google_ready() {
+        providers.push(json!({ "id": "google", "name": "Google", "enabled": true }));
+    }
+    Json(json!({ "ok": true, "providers": providers }))
+}
+
+/// Create an account.
+///
+/// The first account turns the studio into a place with people in it: the
+/// mode flips to `users` and every later request needs a session.
+pub async fn auth_register(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Response {
+    let email = body.get("email").and_then(|v| v.as_str()).unwrap_or("");
+    let password = body.get("password").and_then(|v| v.as_str()).unwrap_or("");
+    let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("");
+
+    let guard = match state.db.lock() {
+        Ok(g) => g,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    if !super::auth::signup_open(&guard) {
+        return err(StatusCode::FORBIDDEN, "this studio is not taking new accounts").into_response();
+    }
+    let row = match super::auth::create_user(&guard, email, name, Some(password), "email", None, None) {
+        Ok(row) => row,
+        Err(message) => {
+            let status = if message.contains("already an account") {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            return err(status, message).into_response();
+        }
+    };
+    super::auth::lock_to_users(&guard);
+    let user_id = row.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let token = super::auth::create_session(&guard, &user_id, "");
+    drop(guard);
+
+    // Their channels are pulled in straight away — the account is set
+    // everywhere from the first moment, not after a manual sync.
+    {
+        let state2 = state.clone();
+        let owner2 = user_id.clone();
+        tokio::spawn(async move {
+            let (items, _errors) = social::fetch(&state2.http).await;
+            if items.is_empty() {
+                return;
+            }
+            if let Ok(db) = state2.db.lock() {
+                social::apply(&db, &owner2, &items);
+            }
+        });
+    }
+
+    let mut response = (
+        StatusCode::CREATED,
+        Json(json!({ "ok": true, "user": super::auth::public_user(&row) })),
+    )
+        .into_response();
+    set_session_cookie(&mut response, &token);
+    response
+}
+
+/// Sign in with an email and a password.
+pub async fn auth_signin(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Response {
+    let email = body.get("email").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+    let password = body.get("password").and_then(|v| v.as_str()).unwrap_or("");
+
+    let guard = match state.db.lock() {
+        Ok(g) => g,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let row = super::auth::find_by_email(&guard, &email);
+    let Some(row) = row else {
+        return err(StatusCode::UNAUTHORIZED, "that email and password do not match").into_response();
+    };
+    let hash = row.get("password_hash").and_then(|v| v.as_str()).unwrap_or("");
+    if hash.is_empty() || !super::auth::verify_password(hash, password) {
+        return err(StatusCode::UNAUTHORIZED, "that email and password do not match").into_response();
+    }
+    let user_id = row.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let token = super::auth::create_session(&guard, &user_id, "");
+    super::auth::touch_login(&guard, &user_id);
+    drop(guard);
+
+    // Their channels are pulled in straight away — the account is set
+    // everywhere from the first moment, not after a manual sync.
+    {
+        let state2 = state.clone();
+        let owner2 = user_id.clone();
+        tokio::spawn(async move {
+            let (items, _errors) = social::fetch(&state2.http).await;
+            if items.is_empty() {
+                return;
+            }
+            if let Ok(db) = state2.db.lock() {
+                social::apply(&db, &owner2, &items);
+            }
+        });
+    }
+
+
+    let mut response = (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "user": super::auth::public_user(&row) })),
+    )
+        .into_response();
+    set_session_cookie(&mut response, &token);
+    response
+}
+
+/// Start Google's sign-in.
+pub async fn auth_google_start(State(state): State<AppState>) -> Response {
+    if !super::auth::google_ready() {
+        return err(StatusCode::NOT_FOUND, "Google sign-in is not set up on this studio").into_response();
+    }
+    let token = super::auth::new_token();
+    {
+        let guard = match state.db.lock() {
+            Ok(g) => g,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        };
+        guard.execute(
+            "INSERT OR REPLACE INTO oauth_states (state, created_at, expires_at, redirect) VALUES (?1,?2,?3,NULL)",
+            &[&token, &super::ids::now_iso(), &super::ids::now_iso_in(600)],
+        );
+    }
+    axum::response::Redirect::to(&super::auth::google_start_url(&token)).into_response()
+}
+
+/// Google's answer: turn the code into a person and a session.
+#[axum::debug_handler]
+pub async fn auth_google_callback(
+    State(state): State<AppState>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    if !super::auth::google_ready() {
+        return err(StatusCode::NOT_FOUND, "Google sign-in is not set up on this studio").into_response();
+    }
+    let query = parse_query(raw.as_deref().unwrap_or(""));
+    let code = query.get("code").cloned().unwrap_or_default();
+    let oauth_state = query.get("state").cloned().unwrap_or_default();
+    if code.is_empty() || oauth_state.is_empty() {
+        return err(StatusCode::BAD_REQUEST, "Google did not send a code back").into_response();
+    }
+
+    let known = {
+        let guard = match state.db.lock() {
+            Ok(g) => g,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        };
+        let known = guard.get(
+            "SELECT state FROM oauth_states WHERE state = ?1 AND expires_at > ?2",
+            &[&oauth_state, &super::ids::now_iso()],
+        );
+        guard.execute("DELETE FROM oauth_states WHERE state = ?1", &[&oauth_state]);
+        known
+    };
+    if known.is_none() {
+        return err(StatusCode::BAD_REQUEST, "that sign-in attempt has expired").into_response();
+    }
+
+    // The call to Google happens without the database locked.
+    let (email, subject, name, avatar) = match super::auth::google_exchange(&state.http, &code).await {
+        Ok(v) => v,
+        Err(message) => return err(StatusCode::BAD_GATEWAY, message).into_response(),
+    };
+
+    let guard = match state.db.lock() {
+        Ok(g) => g,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let row = match super::auth::find_by_provider(&guard, "google", &subject) {
+        Some(row) => row,
+        None => match super::auth::create_user(&guard, &email, &name, None, "google", Some(&subject), Some(&avatar)) {
+            Ok(row) => row,
+            Err(message) => {
+                // The same person may already be here with an email account.
+                let existing = super::auth::find_by_email(&guard, &email);
+                match existing {
+                    Some(existing) => existing,
+                    None => return err(StatusCode::CONFLICT, message).into_response(),
+                }
+            }
+        },
+    };
+    super::auth::lock_to_users(&guard);
+    let user_id = row.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let token = super::auth::create_session(&guard, &user_id, "");
+    drop(guard);
+
+    let mut response = axum::response::Redirect::to("/").into_response();
+    set_session_cookie(&mut response, &token);
+    response
+}
+
+/// The browser agent that asked.
+fn user_agent(headers: &HeaderMap) -> String {
+    headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect()
+}
+
+/// Put the session cookie on a response.
+fn set_session_cookie(response: &mut Response, token: &str) {
+    // The dashboard is often on a different origin from the API — a phone
+    // loading the web app, a hosted copy of the studio. A `Lax` cookie is not
+    // sent on those cross-origin calls, so an https studio gets `None` (which
+    // browsers only accept with `Secure`). A plain http box keeps `Lax`,
+    // because `None` without `Secure` is thrown away by the browser.
+    let https = std::env::var("CLIPFORGE_PUBLIC_URL")
+        .map(|u| u.starts_with("https://"))
+        .unwrap_or(false);
+    let same_site = std::env::var("CLIPFORGE_COOKIE_SAMESITE")
+        .unwrap_or_else(|_| if https { "None".to_string() } else { "Lax".to_string() })
+        .trim()
+        .to_string();
+    let secure = https || same_site.eq_ignore_ascii_case("none");
+    let cookie = format!(
+        "{}; HttpOnly; SameSite={}; Path=/; Max-Age={}{}",
+        super::auth::session_cookie(token),
+        same_site,
+        60 * 60 * 24 * 30,
+        if secure { "; Secure" } else { "" }
+    );
+    if let Ok(value) = axum::http::HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert("set-cookie", value);
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -145,8 +456,16 @@ pub async fn chat(State(state): State<AppState>, Json(body): Json<Value>) -> Res
 }
 
 /// The agent's tasks — what it is running, and what it will run again.
-pub async fn list_agent_tasks(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({ "items": super::agent::list_tasks(&state) }))
+pub async fn list_agent_tasks(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Json<Value> {
+    let tasks = super::agent::list_tasks(&state);
+    let items = match state.db.lock() {
+        Ok(db) => super::auth::visible(&db, "task", tasks, &user),
+        Err(_) => tasks,
+    };
+    Json(json!({ "items": items }))
 }
 
 /// Give the agent a task to do on its own.
@@ -154,6 +473,7 @@ pub async fn list_agent_tasks(State(state): State<AppState>) -> Json<Value> {
 /// With a `schedule` (in seconds) the task repeats; without one it runs once.
 pub async fn create_agent_task(
     State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
     Json(body): Json<Value>,
 ) -> Response {
     let prompt = body.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
@@ -176,7 +496,14 @@ pub async fn create_agent_task(
         .and_then(|v| v.as_u64())
         .filter(|s| *s > 0);
     match super::agent::create_task(&state, &title, &prompt, schedule, None) {
-        Ok(task) => (StatusCode::ACCEPTED, Json(task)).into_response(),
+        Ok(task) => {
+            if let Some(id) = task.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+                if let Ok(db) = state.db.lock() {
+                    super::auth::claim(&db, "task", &id, user.owner());
+                }
+            }
+            (StatusCode::ACCEPTED, Json(task)).into_response()
+        }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
@@ -358,9 +685,13 @@ pub async fn status(State(state): State<AppState>) -> ApiResult {
 // devices
 // ─────────────────────────────────────────────────────────────────────────────
 
-pub async fn list_devices(State(state): State<AppState>) -> ApiResult {
+pub async fn list_devices(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> ApiResult {
     let guard = state.db.lock().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let rows = guard.all("SELECT * FROM devices ORDER BY created_at DESC", &[]);
+    let rows = super::auth::visible(&guard, "device", rows, &user);
     // The token is never echoed back to the browser.
     let items: Vec<Value> = rows
         .into_iter()
@@ -488,6 +819,7 @@ fn decorate_clip(c: &Value) -> Value {
 
 pub async fn list_clips(
     State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult {
     let mut where_parts: Vec<String> = Vec::new();
@@ -510,16 +842,24 @@ pub async fn list_clips(
     let guard = state.db.lock().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
     let rows = guard.all(&sql, &refs);
+    let rows = super::auth::visible(&guard, "clip", rows, &user);
     let items: Vec<Value> = rows.iter().map(decorate_clip).collect();
     Ok(Json(json!({ "items": items })))
 }
 
-pub async fn get_clip(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+pub async fn get_clip(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+    Path(id): Path<String>,
+) -> Response {
     let clip = {
         let guard = match state.db.lock() {
             Ok(g) => g,
             Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         };
+        if !super::auth::may_see(&guard, "clip", &id, &user) {
+            return err(StatusCode::NOT_FOUND, "clip not found").into_response();
+        }
         guard.get("SELECT * FROM clips WHERE id = ?1", &[&id])
     };
     match clip {
@@ -627,18 +967,29 @@ pub async fn delete_clip(State(state): State<AppState>, Path(id): Path<String>) 
 // jobs
 // ─────────────────────────────────────────────────────────────────────────────
 
-pub async fn list_jobs(State(state): State<AppState>) -> ApiResult {
+pub async fn list_jobs(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> ApiResult {
     let guard = state.db.lock().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let rows = guard.all("SELECT * FROM jobs ORDER BY created_at DESC LIMIT 200", &[]);
+    let rows = super::auth::visible(&guard, "job", rows, &user);
     Ok(Json(json!({ "items": rows })))
 }
 
-pub async fn get_job(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+pub async fn get_job(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+    Path(id): Path<String>,
+) -> Response {
     let (job, clips) = {
         let guard = match state.db.lock() {
             Ok(g) => g,
             Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         };
+        if !super::auth::may_see(&guard, "job", &id, &user) {
+            return err(StatusCode::NOT_FOUND, "job not found").into_response();
+        }
         (
             guard.get("SELECT * FROM jobs WHERE id = ?1", &[&id]),
             guard.all(
@@ -657,6 +1008,7 @@ pub async fn get_job(State(state): State<AppState>, Path(id): Path<String>) -> R
 
 pub async fn create_job(
     State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
     Json(body): Json<Value>,
 ) -> Response {
     let source_id = body.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
@@ -711,6 +1063,7 @@ pub async fn create_job(
                 &now,
             ],
         );
+        super::auth::claim(&guard, "job", &id, user.owner());
     }
 
     let env = RunEnv {
@@ -765,18 +1118,29 @@ pub async fn cancel_job(State(state): State<AppState>, Path(id): Path<String>) -
 // sources
 // ─────────────────────────────────────────────────────────────────────────────
 
-pub async fn list_sources(State(state): State<AppState>) -> ApiResult {
+pub async fn list_sources(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> ApiResult {
     let guard = state.db.lock().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let rows = guard.all("SELECT * FROM sources ORDER BY created_at DESC", &[]);
+    let rows = super::auth::visible(&guard, "source", rows, &user);
     Ok(Json(json!({ "items": rows })))
 }
 
-pub async fn get_source(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+pub async fn get_source(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+    Path(id): Path<String>,
+) -> Response {
     let row = {
         let guard = match state.db.lock() {
             Ok(g) => g,
             Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         };
+        if !super::auth::may_see(&guard, "source", &id, &user) {
+            return err(StatusCode::NOT_FOUND, "source not found").into_response();
+        }
         guard.get("SELECT * FROM sources WHERE id = ?1", &[&id])
     };
     match row {
@@ -787,6 +1151,7 @@ pub async fn get_source(State(state): State<AppState>, Path(id): Path<String>) -
 
 pub async fn create_source(
     State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
     Json(body): Json<Value>,
 ) -> Response {
     let cfg = config();
@@ -834,6 +1199,7 @@ pub async fn create_source(
                 &now_iso(),
             ],
         );
+        super::auth::claim(&guard, "source", &id, user.owner());
     }
 
     match ingest::ingest_url(url, &dir).await {
@@ -973,19 +1339,47 @@ pub async fn delete_source(State(state): State<AppState>, Path(id): Path<String>
 // publish
 // ─────────────────────────────────────────────────────────────────────────────
 
-pub async fn list_publish_queue(State(state): State<AppState>) -> ApiResult {
+pub async fn list_publish_queue(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> ApiResult {
     let guard = state.db.lock().map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let rows = guard.all("SELECT * FROM publish_queue ORDER BY created_at DESC LIMIT 300", &[]);
+    let rows = super::auth::visible(&guard, "publish", rows, &user);
     Ok(Json(json!({ "items": rows })))
 }
 
 pub async fn enqueue_publish(
     State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
     Json(body): Json<Value>,
 ) -> Response {
     let clip_id = body.get("clipId").and_then(|v| v.as_str()).unwrap_or("");
-    let provider = body.get("provider").and_then(|v| v.as_str()).unwrap_or("");
-    let integration_id = body.get("integrationId").and_then(|v| v.as_str()).unwrap_or("");
+    let mut provider = body.get("provider").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mut integration_id = body.get("integrationId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    // The person's own channels are the default — set it once and it is set
+    // everywhere: the queue, the agent and the workflow all follow.
+    if provider.is_empty() {
+        let defaults = {
+            let guard = match state.db.lock() {
+                Ok(g) => g,
+                Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "the database is busy").into_response(),
+            };
+            social::defaults(&guard, user.owner())
+        };
+        provider = defaults
+            .get("provider")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if integration_id.is_empty() {
+            integration_id = defaults
+                .get("integrationId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+        }
+    }
     if clip_id.is_empty() {
         return invalid_body("clipId", "Required").into_response();
     }
@@ -1034,6 +1428,7 @@ pub async fn enqueue_publish(
                 &now,
             ],
         );
+        super::auth::claim(&guard, "publish", &id, user.owner());
     }
 
     // Deliver straight away unless the user scheduled it for later.
@@ -1242,4 +1637,225 @@ pub fn publish_request_stub() -> PublishRequest {
         publish_at: None,
         kind: None,
     }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// the channels a person publishes to
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Every network, and what this person has already connected.
+pub async fn social_providers(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Json<Value> {
+    let guard = match state.db.lock() {
+        Ok(g) => g,
+        Err(_) => return Json(json!({ "ok": false, "providers": [] })),
+    };
+    let providers = social::catalogue_with_state(&guard, user.owner());
+    Json(json!({ "ok": true, "providers": providers }))
+}
+
+/// What this person has connected.
+pub async fn social_accounts(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Json<Value> {
+    let guard = match state.db.lock() {
+        Ok(g) => g,
+        Err(_) => return Json(json!({ "ok": false, "items": [] })),
+    };
+    let accounts = social::list_accounts(&guard, user.owner());
+    Json(json!({ "ok": true, "items": accounts }))
+}
+
+/// Pull the truth back out of Postiz, right now.
+pub async fn social_sync(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Json<Value> {
+    let Some(owner) = user.owner().map(|s| s.to_string()) else {
+        return Json(json!({ "ok": false, "error": "sign in first" }));
+    };
+    // The network call happens without the database locked.
+    let (items, errors) = social::fetch(&state.http).await;
+    let found = {
+        let guard = match state.db.lock() {
+            Ok(g) => g,
+            Err(e) => return Json(json!({ "ok": false, "error": e.to_string() })),
+        };
+        social::apply(&guard, &owner, &items)
+    };
+    Json(json!({
+        "ok": errors.is_empty(),
+        "owner": owner,
+        "found": found,
+        "errors": errors,
+        "syncedAt": now_iso(),
+    }))
+}
+
+/// The link a person opens to connect a channel.
+///
+/// Every one of these networks wants the account owner to say yes at least
+/// once, so ClipForge cannot connect them on their behalf — it hands over the
+/// link and checks afterwards whether it worked.
+pub async fn social_connect(Path(provider): Path<String>) -> Json<Value> {
+    let url = social::connect_url(&provider);
+    Json(json!({
+        "ok": true,
+        "provider": provider,
+        "connectUrl": url,
+        "note": "this opens the network's own sign-in; come back and sync afterwards",
+    }))
+}
+
+/// The link for one account that has gone stale.
+pub async fn social_reconnect(
+    Path((provider, account)): Path<(String, String)>,
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Response {
+    let guard = match state.db.lock() {
+        Ok(g) => g,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let Some(row) = social::get_account(&guard, user.owner(), &account) else {
+        return err(StatusCode::NOT_FOUND, "that account is not yours").into_response();
+    };
+    let external = row.get("external_id").and_then(|v| v.as_str()).unwrap_or("");
+    let url = social::reconnect_url(&provider, external);
+    Json(json!({ "ok": true, "provider": provider, "connectUrl": url })).into_response()
+}
+
+/// Add an account by hand — a second Gmail, an Outlook mailbox, a channel the
+/// person already has.
+///
+/// The account starts as `pending`: ClipForge knows about it, but it is not
+/// connected until the network says so.
+pub async fn social_add_account(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(owner) = user.owner().map(|s| s.to_string()) else {
+        return err(StatusCode::UNAUTHORIZED, "sign in first").into_response();
+    };
+    let provider = body.get("provider").and_then(|v| v.as_str()).unwrap_or("");
+    if provider.is_empty() {
+        return err(StatusCode::BAD_REQUEST, "provider is required").into_response();
+    }
+    // Only a network ClipForge knows about can be filed — otherwise the list
+    // fills up with names nobody can publish to.
+    if !social::catalogue().iter().any(|p| p.get("id").and_then(|v| v.as_str()) == Some(provider)) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            format!("there is no network called {provider}"),
+        )
+        .into_response();
+    }
+    let email = body.get("email").and_then(|v| v.as_str()).unwrap_or("");
+    let label = body.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let account_type = if email.is_empty() { "channel" } else { "mailbox" };
+    let label = if label.is_empty() { email } else { label };
+
+    let guard = match state.db.lock() {
+        Ok(g) => g,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let row = social::upsert(
+        &guard,
+        &owner,
+        provider,
+        email,
+        label,
+        account_type,
+        email,
+        email,
+        "pending",
+        &json!({ "addedBy": "person" }),
+    );
+    let url = social::connect_url(provider);
+    (
+        StatusCode::CREATED,
+        Json(json!({ "ok": true, "account": row, "connectUrl": url })),
+    )
+        .into_response()
+}
+
+/// Forget an account.
+pub async fn social_delete_account(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+    Path(id): Path<String>,
+) -> Response {
+    let guard = match state.db.lock() {
+        Ok(g) => g,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    if social::remove(&guard, user.owner(), &id) {
+        (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+    } else {
+        err(StatusCode::NOT_FOUND, "that account is not yours").into_response()
+    }
+}
+
+/// The account a publish goes to when nobody says otherwise.
+pub async fn social_defaults(
+    State(state): State<AppState>,
+    Extension(user): Extension<CurrentUser>,
+) -> Json<Value> {
+    let guard = match state.db.lock() {
+        Ok(g) => g,
+        Err(_) => return Json(json!({ "ok": false })),
+    };
+    let defaults = social::defaults(&guard, user.owner());
+    Json(json!({ "ok": true, "defaults": defaults }))
+}
+
+/// Pull the pairs out of a query string.
+fn parse_query(raw: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for part in raw.split('&') {
+        let Some((key, value)) = part.split_once('=') else { continue };
+        out.insert(
+            percent_decode(key),
+            percent_decode(value),
+        );
+    }
+    out
+}
+
+/// Decode `%20` and `+` — enough for an OAuth code.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hi = (bytes[i + 1] as char).to_digit(16);
+                let lo = (bytes[i + 2] as char).to_digit(16);
+                match (hi, lo) {
+                    (Some(h), Some(l)) => {
+                        out.push((h * 16 + l) as u8);
+                        i += 3;
+                    }
+                    _ => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
 }

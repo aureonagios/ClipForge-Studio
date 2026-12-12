@@ -4,6 +4,7 @@
 //! variables are all reproduced exactly, so the dashboard, the desktop shell
 //! and the Android shell cannot tell the two runtimes apart.
 
+pub mod auth;
 pub mod config;
 pub mod db;
 pub mod engines;
@@ -19,4 +20,5 @@ pub mod agent;
 pub mod llm;
 pub mod routes;
 pub mod scheduler;
+pub mod social;
 pub mod security;

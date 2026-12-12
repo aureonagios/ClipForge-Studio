@@ -10,7 +10,7 @@ use axum::http::header::{
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -118,6 +118,12 @@ pub fn create_app(state: AppState) -> Router {
         .route("/api/auth/status", get(routes::auth_status))
         .route("/api/auth/login", post(routes::auth_login))
         .route("/api/auth/logout", post(routes::auth_logout))
+        .route("/api/auth/me", get(routes::auth_me))
+        .route("/api/auth/providers", get(routes::auth_providers))
+        .route("/api/auth/register", post(routes::auth_register))
+        .route("/api/auth/signin", post(routes::auth_signin))
+        .route("/api/auth/google/start", get(routes::auth_google_start))
+        .route("/api/auth/google/callback", get(routes::auth_google_callback))
         .route("/api/status", get(routes::status))
         .route(
             "/api/devices",
@@ -161,6 +167,20 @@ pub fn create_app(state: AppState) -> Router {
         )
         .route("/api/agent/tasks/:id/run", post(routes::run_agent_task))
         .route("/api/system", get(routes::system))
+        // The channels a person publishes to, and the accounts behind them.
+        .route("/api/social/providers", get(routes::social_providers))
+        .route(
+            "/api/social/accounts",
+            get(routes::social_accounts).post(routes::social_add_account),
+        )
+        .route("/api/social/accounts/:id", delete(routes::social_delete_account))
+        .route("/api/social/sync", post(routes::social_sync))
+        .route("/api/social/connect/:provider", get(routes::social_connect))
+        .route(
+            "/api/social/reconnect/:provider/:account",
+            get(routes::social_reconnect),
+        )
+        .route("/api/social/defaults", get(routes::social_defaults))
         // The guard runs only on the API routes: the dashboard and the media
         // files stay reachable, because a <video> tag cannot carry a header.
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::guard));

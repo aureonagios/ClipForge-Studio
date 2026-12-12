@@ -45,7 +45,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     scheduler::spawn(state.clone());
 
     // The agent's own runner — it picks up the tasks that are due.
-    clipforge_wf::api::agent::spawn_task_runner(state);
+    clipforge_wf::api::agent::spawn_task_runner(state.clone());
+
+    // The social sync — it pulls every person's connected channels back in.
+    clipforge_wf::api::social::spawn(state.clone());
 
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;

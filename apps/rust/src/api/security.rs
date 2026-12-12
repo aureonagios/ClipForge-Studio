@@ -30,7 +30,18 @@ use super::config::config;
 ///
 /// The health check has to stay reachable — it is what a reverse proxy, a
 /// container orchestrator or a load balancer probes.
-const OPEN_PATHS: &[&str] = &["/api/health", "/api/auth/login", "/api/auth/status"];
+const OPEN_PATHS: &[&str] = &[
+    "/api/health",
+    "/api/auth/status",
+    "/api/auth/me",
+    "/api/auth/login",
+    "/api/auth/logout",
+    "/api/auth/register",
+    "/api/auth/signin",
+    "/api/auth/providers",
+    "/api/auth/google/start",
+    "/api/auth/google/callback",
+];
 
 /// The cookie the browser keeps its key in.
 pub const KEY_COOKIE: &str = "clipforge_key";
@@ -258,10 +269,13 @@ pub fn secrets_match(a: &str, b: &str) -> bool {
 }
 
 /// The middleware every `/api` request goes through.
+///
+/// It answers three questions, in this order: is this client going too fast,
+/// who is calling, and are they allowed in.
 pub async fn guard(
     axum::extract::State(state): axum::extract::State<super::routes::AppState>,
     headers: HeaderMap,
-    request: axum::extract::Request,
+    mut request: axum::extract::Request,
     next: Next,
 ) -> Response {
     let cfg = config();
@@ -286,18 +300,74 @@ pub async fn guard(
         }
     }
 
-    // Authentication.
-    if !cfg.security.api_key.is_empty() && !OPEN_PATHS.contains(&path.as_str()) {
-        let Some(presented) = presented_key(&headers) else {
+    // ── who is this? ─────────────────────────────────────────────────────────
+    //
+    // Two ways in. A **session** is a person who signed in with an email and
+    // a password, or with Google. The **API key** is a machine — the desktop
+    // shell, the agent, the harnesses — and it means "the owner".
+    //
+    // The database lock is released before the handler runs: a lock guard is
+    // not Send, and holding it across an await would break the middleware.
+    let (mode, session, key_valid) = {
+        let db = state.db.lock().ok();
+
+        // The key, if there is one to present.
+        let key_valid: Option<bool> = if cfg.security.api_key.is_empty() {
+            None
+        } else {
+            Some(match presented_key(&headers) {
+                Some(presented) => secrets_match(&presented, &cfg.security.api_key),
+                None => false,
+            })
+        };
+
+        // The session, if the browser carries one.
+        let session = {
+            let token = super::auth::token_from_headers(&headers);
+            match (db.as_ref(), token) {
+                (Some(db), Some(token)) => {
+                    super::auth::session_user(db, &token).map(|user| (user, token))
+                }
+                _ => None,
+            }
+        };
+
+        let mode = match db.as_ref() {
+            Some(db) => super::auth::mode(db),
+            None => "open".into(),
+        };
+
+        (mode, session, key_valid)
+    };
+
+    let mut current = super::auth::CurrentUser::anonymous();
+    if let Some((user, token)) = session.as_ref() {
+        current = super::auth::CurrentUser::from_row(user, "session");
+        current.token = Some(token.clone());
+    } else if key_valid == Some(true) {
+        current = super::auth::CurrentUser::machine();
+    }
+
+    // ── are they allowed in? ─────────────────────────────────────────────────
+    if !OPEN_PATHS.contains(&path.as_str()) {
+        if mode == "users" {
+            // The studio belongs to people now: a session, or the owner's key.
+            if current.owner().is_none() && key_valid != Some(true) {
+                return json_error(
+                    StatusCode::UNAUTHORIZED,
+                    "sign in to use this studio — or send the owner's API key",
+                );
+            }
+        } else if key_valid == Some(false) {
             return json_error(
                 StatusCode::UNAUTHORIZED,
                 "this API needs a key — send it as X-Clipforge-Key or Authorization: Bearer",
             );
-        };
-        if !secrets_match(&presented, &cfg.security.api_key) {
-            return json_error(StatusCode::UNAUTHORIZED, "that key is not valid");
         }
     }
+
+    // Downstream handlers read this to know whose rows they are looking at.
+    request.extensions_mut().insert(current);
 
     next.run(request).await
 }

@@ -30,3 +30,9 @@ pub fn new_token() -> String {
 pub fn now_iso() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
+
+/// A timestamp `seconds` from now — used for session expiry and schedules.
+pub fn now_iso_in(seconds: i64) -> String {
+    let at = chrono::Utc::now() + chrono::Duration::seconds(seconds);
+    at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}

@@ -123,6 +123,31 @@ pub struct SecurityConfig {
     pub webhook_secret: String,
 }
 
+/// The account settings.
+///
+/// `auto` is the default: the studio starts open and switches to `users`
+/// the moment the first account is created.
+#[derive(Debug, Clone)]
+pub struct AuthConfig {
+    /// `auto` | `users` | `open`
+    pub mode: String,
+    /// Whether new accounts can still be created.
+    pub allow_signup: bool,
+    pub google_client_id: String,
+    pub google_client_secret: String,
+    pub google_redirect_uri: String,
+}
+
+/// The social accounts — the channels ClipForge publishes to.
+#[derive(Debug, Clone)]
+pub struct SocialConfig {
+    /// The path on the Postiz site where a person adds a channel.
+    pub connect_path: String,
+    /// How often the connected accounts are pulled back in.
+    pub sync_interval_ms: u64,
+    pub sync_enabled: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct LlmConfig {
     pub base_url: String,
@@ -145,6 +170,8 @@ pub struct Config {
     pub llm: LlmConfig,
     pub scheduler: SchedulerConfig,
     pub security: SecurityConfig,
+    pub auth: AuthConfig,
+    pub social: SocialConfig,
 }
 
 impl Config {
@@ -214,6 +241,18 @@ impl Config {
                 api_key: env_str("N8N_API_KEY", ""),
                 webhook_url: env_str("N8N_WEBHOOK_URL", ""),
                 timeout_ms: env_num("N8N_TIMEOUT_MS", 20_000.0) as u64,
+            },
+            auth: AuthConfig {
+                mode: env_str("CLIPFORGE_AUTH_MODE", "auto"),
+                allow_signup: env_str("CLIPFORGE_ALLOW_SIGNUP", "true") != "false",
+                google_client_id: env_str("CLIPFORGE_GOOGLE_CLIENT_ID", ""),
+                google_client_secret: env_str("CLIPFORGE_GOOGLE_CLIENT_SECRET", ""),
+                google_redirect_uri: env_str("CLIPFORGE_GOOGLE_REDIRECT_URI", ""),
+            },
+            social: SocialConfig {
+                connect_path: env_str("CLIPFORGE_POSTIZ_CONNECT_PATH", "/channels"),
+                sync_interval_ms: env_num("CLIPFORGE_SOCIAL_SYNC_INTERVAL_MS", 300_000.0).max(30_000.0) as u64,
+                sync_enabled: env_str("CLIPFORGE_SOCIAL_SYNC_ENABLED", "true") != "false",
             },
             llm: LlmConfig {
                 base_url: env_str("CLIPFORGE_LLM_BASE_URL", "https://api.openai.com/v1"),

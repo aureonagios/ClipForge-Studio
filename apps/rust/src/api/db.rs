@@ -147,6 +147,8 @@ impl Db {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA_SQL)?;
+        conn.execute_batch(super::auth::SCHEMA_SQL)?;
+        conn.execute_batch(super::social::SCHEMA_SQL)?;
         Ok(Db { conn })
     }
 
@@ -159,6 +161,8 @@ impl Db {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.execute_batch(SCHEMA_SQL)?;
+        conn.execute_batch(super::auth::SCHEMA_SQL)?;
+        conn.execute_batch(super::social::SCHEMA_SQL)?;
         Ok(Db { conn })
     }
 
